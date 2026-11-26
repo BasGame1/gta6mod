@@ -1,0 +1,10 @@
+# Ignore compiled files
+*.dll
+*.exe
+*.a
+*.o
+
+# Ignore game related files
+*.rpf
+*.png
+
