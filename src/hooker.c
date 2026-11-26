@@ -6,11 +6,26 @@
 #include <wchar.h>
 #include "MinHook.h"
 
+#define MAX_LOAD_ORDER 64
+#define MAX_ASSET_MAPS 128
+
+typedef struct {
+    wchar_t key[MAX_PATH];
+    wchar_t target[MAX_PATH];
+} AssetMapping;
+
 typedef LPWSTR (__fastcall *ResolvePath_t)(LPWSTR outWidePath, const char *inUtf8Path);
 static ResolvePath_t Original_ResolvePath = NULL;
 static void *g_targetAddr = NULL;
+static bool g_mhReady = false;
 
-/* First bytes of fucntion to hook */
+static wchar_t g_load_order[MAX_LOAD_ORDER][MAX_PATH];
+static size_t g_load_order_count = 0;
+
+static AssetMapping g_asset_maps[MAX_ASSET_MAPS];
+static size_t g_asset_map_count = 0;
+
+/* First 20 bytes of FUN_1411348f0 */
 static const uint8_t TARGET_AOB[] = {
     0x56, 0x57, 0x48, 0x81, 0xEC, 0x38, 0x01, 0x00, 0x00,
     0x48, 0x8D, 0x7C, 0x24, 0x30, 0x48, 0x89, 0xCE, 0x48, 0x89, 0xF9
@@ -28,6 +43,95 @@ static const wchar_t *basename_w(const wchar_t *path) {
     return last ? (last + 1) : path;
 }
 
+static void normalize_slashes_w(wchar_t *s) {
+    for (; *s; ++s) {
+        if (*s == L'/') *s = L'\\';
+    }
+}
+
+static bool try_redirect_w(LPWSTR outWidePath, const wchar_t *candidate) {
+    if (!file_exists_w(candidate)) return false;
+    wchar_t absMod[MAX_PATH];
+    DWORD len = GetFullPathNameW(candidate, MAX_PATH, absMod, NULL);
+    if (len > 0 && len < 255) {
+        wcsncpy(outWidePath, absMod, 255);
+        outWidePath[255] = L'\0';
+        wchar_t buf[600];
+        _snwprintf(buf, 600, L"  -> Redirected: %ls", outWidePath);
+        log_line(buf);
+        return true;
+    }
+    return false;
+}
+
+static void load_order_init(void) {
+    FILE *fp = fopen("mods\\load_order.txt", "r");
+    if (!fp) return;
+
+    char line[MAX_PATH];
+    while (fgets(line, sizeof(line), fp) && g_load_order_count < MAX_LOAD_ORDER) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n' ||
+                           line[len - 1] == ' '  || line[len - 1] == '\t')) {
+            line[--len] = '\0';
+        }
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0' || *p == '#' || *p == ';') continue;
+
+        wchar_t wdir[MAX_PATH];
+        if (MultiByteToWideChar(CP_UTF8, 0, p, -1, wdir, MAX_PATH) <= 0) continue;
+        normalize_slashes_w(wdir);
+
+        if (_wcsnicmp(wdir, L"mods\\", 5) == 0) {
+            wcsncpy(g_load_order[g_load_order_count], wdir, MAX_PATH - 1);
+        } else {
+            _snwprintf(g_load_order[g_load_order_count], MAX_PATH, L"mods\\%ls", wdir);
+        }
+        g_load_order[g_load_order_count][MAX_PATH - 1] = L'\0';
+        g_load_order_count++;
+    }
+    fclose(fp);
+}
+
+bool hook_register_asset(const char *asset_path) {
+    if (!asset_path || asset_path[0] == '\0') return false;
+
+    wchar_t wpath[MAX_PATH * 2];
+    if (MultiByteToWideChar(CP_UTF8, 0, asset_path, -1, wpath, MAX_PATH * 2) <= 0) {
+        return false;
+    }
+
+    wchar_t *eq = wcschr(wpath, L'=');
+    if (eq) {
+        *eq = L'\0';
+        const wchar_t *vkey = basename_w(wpath);
+        wchar_t *target = eq + 1;
+        normalize_slashes_w(target);
+        if (g_asset_map_count >= MAX_ASSET_MAPS) return false;
+        wcsncpy(g_asset_maps[g_asset_map_count].key, vkey, MAX_PATH - 1);
+        wcsncpy(g_asset_maps[g_asset_map_count].target, target, MAX_PATH - 1);
+        g_asset_map_count++;
+        return true;
+    }
+
+    normalize_slashes_w(wpath);
+    DWORD attr = GetFileAttributesW(wpath);
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (g_load_order_count >= MAX_LOAD_ORDER) return false;
+        wcsncpy(g_load_order[g_load_order_count], wpath, MAX_PATH - 1);
+        g_load_order[g_load_order_count][MAX_PATH - 1] = L'\0';
+        g_load_order_count++;
+        return true;
+    }
+
+    if (g_asset_map_count >= MAX_ASSET_MAPS) return false;
+    wcsncpy(g_asset_maps[g_asset_map_count].key, basename_w(wpath), MAX_PATH - 1);
+    wcsncpy(g_asset_maps[g_asset_map_count].target, wpath, MAX_PATH - 1);
+    g_asset_map_count++;
+    return true;
+}
+
 static LPWSTR __fastcall Detour_ResolvePath(LPWSTR outWidePath, const char *inUtf8Path) {
     LPWSTR ret = Original_ResolvePath(outWidePath, inUtf8Path);
     if (!outWidePath || outWidePath[0] == L'\0') return ret;
@@ -36,18 +140,36 @@ static LPWSTR __fastcall Detour_ResolvePath(LPWSTR outWidePath, const char *inUt
     _snwprintf(buf, 600, L"[Resolve] %ls", outWidePath);
     log_line(buf);
 
-    wchar_t relMod[MAX_PATH], absMod[MAX_PATH];
-    _snwprintf(relMod, MAX_PATH, L"mods\\%ls", basename_w(outWidePath));
+    const wchar_t *bname = basename_w(outWidePath);
+    bool redirected = false;
 
-    if (file_exists_w(relMod)) {
-        DWORD len = GetFullPathNameW(relMod, MAX_PATH, absMod, NULL);
-        if (len > 0 && len < 255) {
-            wcsncpy(outWidePath, absMod, 255);
-            outWidePath[255] = L'\0';
-            _snwprintf(buf, 600, L"  -> Redirected: %ls", outWidePath);
-            log_line(buf);
+    for (size_t i = 0; i < g_asset_map_count; ++i) {
+        if (_wcsicmp(bname, g_asset_maps[i].key) == 0) {
+            if (try_redirect_w(outWidePath, g_asset_maps[i].target)) {
+                redirected = true;
+                break;
+            }
         }
     }
+
+    if (!redirected) {
+        for (size_t i = 0; i < g_load_order_count; ++i) {
+            wchar_t candidate[MAX_PATH];
+            _snwprintf(candidate, MAX_PATH, L"%ls\\%ls", g_load_order[i], bname);
+            if (try_redirect_w(outWidePath, candidate)) {
+                redirected = true;
+                break;
+            }
+        }
+    }
+
+    if (!redirected) {
+        wchar_t relMod[MAX_PATH];
+        _snwprintf(relMod, MAX_PATH, L"mods\\%ls", bname);
+        try_redirect_w(outWidePath, relMod);
+    }
+
+    code_notify_asset(outWidePath);
     return ret;
 }
 
@@ -63,14 +185,53 @@ static void *find_pattern(const uint8_t *pat, size_t len) {
     return NULL;
 }
 
+static void *resolve_target_ptr(uintptr_t rva_or_addr) {
+    if (rva_or_addr == 0) return NULL;
+    MODULEINFO mi;
+    if (GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(NULL), &mi, sizeof(mi))) {
+        if (rva_or_addr < (uintptr_t)mi.SizeOfImage) {
+            return (void *)((uintptr_t)mi.lpBaseOfDll + rva_or_addr);
+        }
+    }
+    return (void *)rva_or_addr;
+}
+
+static bool ensure_mh_init(void) {
+    if (g_mhReady) return true;
+    MH_STATUS st = MH_Initialize();
+    if (st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED) {
+        g_mhReady = true;
+        return true;
+    }
+    return false;
+}
+
+bool hook_add_detour(uintptr_t rva_or_addr, void *detour_fn, void **original_fn) {
+    void *target = resolve_target_ptr(rva_or_addr);
+    if (!target || !detour_fn || !ensure_mh_init()) return false;
+    if (MH_CreateHook(target, detour_fn, original_fn) != MH_OK) return false;
+    return MH_EnableHook(target) == MH_OK;
+}
+
+bool hook_remove_detour(void *target_addr) {
+    void *target = resolve_target_ptr((uintptr_t)target_addr);
+    if (!target) return false;
+    MH_DisableHook(target);
+    return MH_RemoveHook(target) == MH_OK;
+}
+
 void hook_install(void) {
+    load_order_init();
+    if (!ensure_mh_init()) {
+        log_line(L"[Error] MinHook init failed.");
+        return;
+    }
     g_targetAddr = find_pattern(TARGET_AOB, sizeof(TARGET_AOB));
     if (!g_targetAddr) {
         log_line(L"[Error] AOB pattern not found.");
         return;
     }
-    if (MH_Initialize() != MH_OK ||
-        MH_CreateHook(g_targetAddr, (LPVOID)&Detour_ResolvePath, (LPVOID *)&Original_ResolvePath) != MH_OK ||
+    if (MH_CreateHook(g_targetAddr, (LPVOID)&Detour_ResolvePath, (LPVOID *)&Original_ResolvePath) != MH_OK ||
         MH_EnableHook(g_targetAddr) != MH_OK) {
         log_line(L"[Error] MinHook attach failed.");
         return;
@@ -79,8 +240,10 @@ void hook_install(void) {
 }
 
 void hook_remove(void) {
-    if (g_targetAddr) {
-        MH_DisableHook(g_targetAddr);
+    if (g_mhReady) {
+        MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
+        g_mhReady = false;
     }
+    g_targetAddr = NULL;
 }
