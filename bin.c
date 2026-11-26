@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "embedded_dll.h"
+#include "modloader.h"
 
 #ifdef _WIN32
   #include <direct.h>
@@ -21,6 +22,13 @@ typedef struct {
     uint32_t rsize;
     uint32_t rptr;
 } PeSection;
+
+typedef struct {
+    const char *name;
+    uint16_t ord;
+    int is_local;
+    uint32_t local_rva;
+} ExpEntry;
 
 static uint32_t align_up(uint32_t val, uint32_t align) {
     return (val + align - 1) & ~(align - 1);
@@ -49,6 +57,68 @@ static char *dup_str(const char *s) {
     return copy;
 }
 
+static int cmp_exp_entry(const void *a, const void *b) {
+    const ExpEntry *ea = (const ExpEntry *)a;
+    const ExpEntry *eb = (const ExpEntry *)b;
+    return strcmp(ea->name, eb->name);
+}
+
+static int parse_pe_export_dir(const uint8_t *buf, uint32_t fsize, PeSection **out_secs, uint16_t *out_num_secs, uint32_t *out_exp_off) {
+    if (fsize < 0x40) return -1;
+    uint32_t pe_off = *(const uint32_t *)(buf + 0x3C);
+    if (pe_off + 24 >= fsize || memcmp(buf + pe_off, "PE\0\0", 4) != 0) {
+        return -1;
+    }
+
+    uint16_t num_secs = *(const uint16_t *)(buf + pe_off + 6);
+    uint16_t opt_size = *(const uint16_t *)(buf + pe_off + 20);
+    uint16_t magic    = *(const uint16_t *)(buf + pe_off + 24);
+    uint32_t exp_dir_off = pe_off + 24 + ((magic == 0x20B) ? 112 : 96);
+    uint32_t exp_rva  = *(const uint32_t *)(buf + exp_dir_off);
+
+    PeSection *secs = (PeSection *)calloc(num_secs, sizeof(PeSection));
+    const uint8_t *sec_ptr = buf + pe_off + 24 + opt_size;
+    for (uint16_t i = 0; i < num_secs; ++i) {
+        const uint8_t *s = sec_ptr + i * 40;
+        secs[i].vsize = *(const uint32_t *)(s + 8);
+        secs[i].vaddr = *(const uint32_t *)(s + 12);
+        secs[i].rsize = *(const uint32_t *)(s + 16);
+        secs[i].rptr  = *(const uint32_t *)(s + 20);
+    }
+
+    *out_secs = secs;
+    *out_num_secs = num_secs;
+    *out_exp_off = (exp_rva != 0) ? rva_to_offset(exp_rva, secs, num_secs) : 0;
+    return 0;
+}
+
+static uint32_t find_export_rva(const uint8_t *buf, uint32_t fsize, const char *target_name) {
+    PeSection *secs = NULL;
+    uint16_t num_secs = 0;
+    uint32_t exp_off = 0;
+    if (parse_pe_export_dir(buf, fsize, &secs, &num_secs, &exp_off) != 0 || exp_off == 0) {
+        free(secs);
+        return 0;
+    }
+
+    uint32_t num_names = *(const uint32_t *)(buf + exp_off + 24);
+    uint32_t eat_off   = rva_to_offset(*(const uint32_t *)(buf + exp_off + 28), secs, num_secs);
+    uint32_t names_off = rva_to_offset(*(const uint32_t *)(buf + exp_off + 32), secs, num_secs);
+    uint32_t ords_off  = rva_to_offset(*(const uint32_t *)(buf + exp_off + 36), secs, num_secs);
+
+    uint32_t found = 0;
+    for (uint32_t i = 0; i < num_names; ++i) {
+        uint32_t n_off = rva_to_offset(*(const uint32_t *)(buf + names_off + i * 4), secs, num_secs);
+        if (n_off && strcmp((const char *)(buf + n_off), target_name) == 0) {
+            uint16_t ord = *(const uint16_t *)(buf + ords_off + i * 2);
+            found = *(const uint32_t *)(buf + eat_off + ord * 4);
+            break;
+        }
+    }
+    free(secs);
+    return found;
+}
+
 static int read_pe_exports(const char *dll_path, char ***out_names, uint16_t **out_ords, uint32_t *out_base, uint32_t *out_count) {
     FILE *fp = fopen(dll_path, "rb");
     if (!fp) { perror("[ERROR]: fopen target dll"); return -1; }
@@ -63,29 +133,14 @@ static int read_pe_exports(const char *dll_path, char ***out_names, uint16_t **o
     }
     fclose(fp);
 
-    uint32_t pe_off = *(uint32_t *)(buf + 0x3C);
-    if (pe_off + 24 >= (uint32_t)fsize || memcmp(buf + pe_off, "PE\0\0", 4) != 0) {
+    PeSection *secs = NULL;
+    uint16_t num_secs = 0;
+    uint32_t exp_off = 0;
+    if (parse_pe_export_dir(buf, (uint32_t)fsize, &secs, &num_secs, &exp_off) != 0) {
         fprintf(stderr, "[ERROR]: Invalid PE signature.\n");
-        free(buf); return -1;
+        free(secs); free(buf); return -1;
     }
 
-    uint16_t num_secs = *(uint16_t *)(buf + pe_off + 6);
-    uint16_t opt_size = *(uint16_t *)(buf + pe_off + 20);
-    uint16_t magic    = *(uint16_t *)(buf + pe_off + 24);
-    uint32_t exp_dir_off = pe_off + 24 + ((magic == 0x20B) ? 112 : 96);
-    uint32_t exp_rva  = *(uint32_t *)(buf + exp_dir_off);
-
-    PeSection *secs = (PeSection *)calloc(num_secs, sizeof(PeSection));
-    uint8_t *sec_ptr = buf + pe_off + 24 + opt_size;
-    for (uint16_t i = 0; i < num_secs; ++i) {
-        uint8_t *s = sec_ptr + i * 40;
-        secs[i].vsize = *(uint32_t *)(s + 8);
-        secs[i].vaddr = *(uint32_t *)(s + 12);
-        secs[i].rsize = *(uint32_t *)(s + 16);
-        secs[i].rptr  = *(uint32_t *)(s + 20);
-    }
-
-    uint32_t exp_off = rva_to_offset(exp_rva, secs, num_secs);
     if (exp_off == 0) {
         *out_names = NULL; *out_ords = NULL; *out_base = 1; *out_count = 0;
         free(secs); free(buf); return 0;
@@ -143,21 +198,50 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
     uint32_t new_rptr  = align_up(last_rptr + last_rsize, file_align);
     if (new_rptr < tpl_size) new_rptr = align_up(tpl_size, file_align);
 
+    uint32_t sdk_rva = find_export_rva(gen_template_proxy_dll, tpl_size, "ModSDK_GetAPI");
+    int has_sdk = (sdk_rva != 0);
+    for (uint32_t i = 0; i < count && has_sdk; ++i) {
+        if (strcmp(names[i], "ModSDK_GetAPI") == 0) has_sdk = 0;
+    }
+
+    uint32_t total_count = count + (uint32_t)has_sdk;
+    ExpEntry *entries = (ExpEntry *)calloc(total_count > 0 ? total_count : 1, sizeof(ExpEntry));
+    if (!entries) return -1;
+
     uint32_t max_ord = 0;
     for (uint32_t i = 0; i < count; ++i) {
+        entries[i].name = names[i];
+        entries[i].ord  = ords[i];
+        entries[i].is_local = 0;
+        entries[i].local_rva = 0;
         if (ords[i] > max_ord) max_ord = ords[i];
     }
-    uint32_t eat_count = (count > 0) ? (max_ord + 1) : 1;
+    if (has_sdk) {
+        uint16_t sdk_ord = (uint16_t)((count > 0) ? (max_ord + 1) : 0);
+        entries[count].name = "ModSDK_GetAPI";
+        entries[count].ord  = sdk_ord;
+        entries[count].is_local = 1;
+        entries[count].local_rva = sdk_rva;
+        if (sdk_ord > max_ord) max_ord = sdk_ord;
+    }
+
+    if (total_count > 1) {
+        qsort(entries, total_count, sizeof(ExpEntry), cmp_exp_entry);
+    }
+
+    uint32_t eat_count = (total_count > 0) ? (max_ord + 1) : 1;
     uint32_t dir_size   = 40;
     uint32_t eat_off    = dir_size;
     uint32_t npt_off    = eat_off + eat_count * 4;
-    uint32_t ord_off    = npt_off + count * 4;
-    uint32_t str_off    = ord_off + count * 2;
+    uint32_t ord_off    = npt_off + total_count * 4;
+    uint32_t str_off    = ord_off + total_count * 2;
 
     uint32_t str_cursor = str_off + (uint32_t)strlen(dll_name) + 1;
-    for (uint32_t i = 0; i < count; ++i) {
-        str_cursor += (uint32_t)strlen(names[i]) + 1;
-        str_cursor += (uint32_t)(strlen(fwd_mod) + 1 + strlen(names[i]) + 1);
+    for (uint32_t i = 0; i < total_count; ++i) {
+        str_cursor += (uint32_t)strlen(entries[i].name) + 1;
+        if (!entries[i].is_local) {
+            str_cursor += (uint32_t)(strlen(fwd_mod) + 1 + strlen(entries[i].name) + 1);
+        }
     }
 
     uint32_t raw_edata_size = str_cursor;
@@ -166,14 +250,14 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
     uint32_t total_file_sz  = new_rptr + aligned_raw;
 
     uint8_t *out_buf = (uint8_t *)calloc(1, total_file_sz);
-    if (!out_buf) return -1;
+    if (!out_buf) { free(entries); return -1; }
     memcpy(out_buf, gen_template_proxy_dll, tpl_size);
 
     uint8_t *edata = out_buf + new_rptr;
     *(uint32_t *)(edata + 12) = new_vaddr + str_off; /* Name RVA */
     *(uint32_t *)(edata + 16) = base;                /* Ordinal Base */
     *(uint32_t *)(edata + 20) = eat_count;           /* AddressOfFunctions count */
-    *(uint32_t *)(edata + 24) = count;               /* AddressOfNames count */
+    *(uint32_t *)(edata + 24) = total_count;         /* AddressOfNames count */
     *(uint32_t *)(edata + 28) = new_vaddr + eat_off; /* AddressOfFunctions RVA */
     *(uint32_t *)(edata + 32) = new_vaddr + npt_off; /* AddressOfNames RVA */
     *(uint32_t *)(edata + 36) = new_vaddr + ord_off; /* AddressOfNameOrdinals RVA */
@@ -186,22 +270,34 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
     uint32_t *npt = (uint32_t *)(edata + npt_off);
     uint16_t *eot = (uint16_t *)(edata + ord_off);
 
-    for (uint32_t i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < total_count; ++i) {
         npt[i] = new_vaddr + cur;
-        strcpy((char *)(edata + cur), names[i]);
-        cur += (uint32_t)strlen(names[i]) + 1;
-        eot[i] = ords[i];
-        eat[ords[i]] = new_vaddr + cur;
-        cur += (uint32_t)sprintf((char *)(edata + cur), "%s.%s", fwd_mod, names[i]) + 1;
+        strcpy((char *)(edata + cur), entries[i].name);
+        cur += (uint32_t)strlen(entries[i].name) + 1;
+        eot[i] = entries[i].ord;
+        if (entries[i].is_local) {
+            eat[entries[i].ord] = entries[i].local_rva;
+        } else {
+            eat[entries[i].ord] = new_vaddr + cur;
+            cur += (uint32_t)sprintf((char *)(edata + cur), "%s.%s", fwd_mod, entries[i].name) + 1;
+        }
     }
-    uint8_t *new_sec = sec_table + num_secs * 40;
+    free(entries);
+
+    uint8_t *out_opt = out_buf + pe_off + 24;
+    uint32_t size_of_headers = *(uint32_t *)(out_opt + 60);
+    if ((size_t)((out_opt + opt_size + (num_secs + 1) * 40) - out_buf) > size_of_headers) {
+        fprintf(stderr, "[ERROR]: Insufficient PE header space for .edata section.\n");
+        free(out_buf);
+        return -1;
+    }
+    uint8_t *new_sec = out_opt + opt_size + num_secs * 40;
     memcpy(new_sec, ".edata\0\0", 8);
     *(uint32_t *)(new_sec + 8)  = raw_edata_size;
     *(uint32_t *)(new_sec + 12) = new_vaddr;
     *(uint32_t *)(new_sec + 16) = aligned_raw;
     *(uint32_t *)(new_sec + 20) = new_rptr;
     *(uint32_t *)(new_sec + 36) = 0x40000040;
-    uint8_t *out_opt = out_buf + pe_off + 24;
     *(uint16_t *)(out_buf + pe_off + 6) = num_secs + 1;
     *(uint32_t *)(out_opt + 56)         = new_vaddr + aligned_virt; /* SizeOfImage */
     *(uint32_t *)(out_opt + 112)        = new_vaddr;                /* Export Directory RVA */
@@ -216,6 +312,9 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
 }
 
 int main(int argc, char **argv) {
+    logo();
+    printf("GTALoader Patcher v%d\n", VERSION);
+
     if (argc < 2) {
         fprintf(stderr, "Usage: %s <path/to/target.dll>\n", argv[0]);
         return 1;
