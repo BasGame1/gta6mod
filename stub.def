@@ -1,0 +1,3 @@
+LIBRARY template_proxy
+EXPORTS
+  ModLoader_InitStub @1
