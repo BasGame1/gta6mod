@@ -1,0 +1,83 @@
+#include "modloader.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+bool vm_exec_command(const char *line) {
+    char cmd[64] = {0};
+    char arg1[256] = {0};
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    long long amount = 0;
+
+    while (*line == ' ' || *line == '\t') line++;
+    if (*line == '\0' || *line == '#' || *line == ';') return true;
+
+    if (sscanf(line, "%63s", cmd) != 1) return false;
+
+    if (strcmp(cmd, "day") == 0) {
+        return g_exposed_api.day();
+    } else if (strcmp(cmd, "night") == 0) {
+        return g_exposed_api.night();
+    } else if (strcmp(cmd, "money") == 0 && sscanf(line, "%*s %lld", &amount) == 1) {
+        return g_exposed_api.money((int64_t)amount);
+    } else if (strcmp(cmd, "tp") == 0 && sscanf(line, "%*s %f %f %f", &x, &y, &z) == 3) {
+        return g_exposed_api.tp(x, y, z);
+    } else if (strcmp(cmd, "spawn_npc") == 0 && sscanf(line, "%*s %255s %f %f %f", arg1, &x, &y, &z) == 4) {
+        return g_exposed_api.spawn_npc(arg1, x, y, z) != 0;
+    } else if (strcmp(cmd, "spawn") == 0 && sscanf(line, "%*s %255s %f %f %f", arg1, &x, &y, &z) == 4) {
+        return g_exposed_api.spawn(arg1, x, y, z) != 0;
+    } else if (strcmp(cmd, "load_assets") == 0 && sscanf(line, "%*s %255s", arg1) == 1) {
+        return g_exposed_api.load_assets(arg1);
+    } else if (strcmp(cmd, "death") == 0) {
+        events_fire(EVT_DEATH, 0, "console_trigger");
+        return true;
+    } else if (strcmp(cmd, "script") == 0 && sscanf(line, "%*s %255s", arg1) == 1) {
+        return vm_run_script_file(arg1, true);
+    } else if (strcmp(cmd, "pos") == 0) {
+        g_exposed_api.get_player_pos(&x, &y, &z);
+        printf("[Debug] Player Pos: X=%.2f Y=%.2f Z=%.2f\n", x, y, z);
+        return true;
+    } else if (strcmp(cmd, "fps") == 0) {
+        printf("[Debug] Current FPS: %.1f\n", g_exposed_api.get_fps());
+        return true;
+    } else if (strcmp(cmd, "help") == 0) {
+        printf("Commands: day | night | money <delta> | tp <x> <y> <z> | "
+               "spawn_npc <id> <x> <y> <z> | spawn <id> <x> <y> <z> | "
+               "load_assets <path> | death | script <path> | pos | fps | logo | info\n");
+        return true;
+    } else if (strcmp(cmd, "logo") == 0) {
+        logo();
+        return true;
+    } else if (strcmp(cmd, "info") == 0) {
+        logo();
+        printf("DEBUG CONSOLE - GTALOADER\n");
+        printf("Version: %d\n", VERSION);
+        return true;
+    }
+
+    printf("[ScriptVM] Unknown or malformed command: %s\n", line);
+    return false;
+}
+
+bool vm_run_script_file(const char *script_path, bool allowed) {
+    if (!allowed) {
+        g_exposed_api.log("[Security] Blocked script() call because SCRIPTS is false.");
+        return false;
+    }
+    FILE *fp = fopen(script_path, "r");
+    if (!fp) {
+        g_exposed_api.log("[ScriptVM] Failed to open script file.");
+        return false;
+    }
+
+    char line[512];
+    while (fgets(line, sizeof(line), fp)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) {
+            line[--len] = '\0';
+        }
+        vm_exec_command(line);
+    }
+    fclose(fp);
+    return true;
+}
