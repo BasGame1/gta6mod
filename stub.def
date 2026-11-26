@@ -1,3 +1,4 @@
 LIBRARY template_proxy
 EXPORTS
   ModLoader_InitStub @1
+  ModSDK_GetAPI @2
