@@ -9,7 +9,11 @@ else
   BIN       := patcher
 endif
 
-DLL_SRCS    := src/dllmain.c src/hook.c src/logger.c \
+GEN_DIR     := gen
+TPL_DLL     := $(GEN_DIR)/template_proxy.dll
+EMB_HDR     := $(GEN_DIR)/embedded_dll.h
+
+DLL_SRCS    := src/dllmain.c src/hooker.c src/logger.c \
                minhook/src/buffer.c minhook/src/hook.c \
                minhook/src/trampoline.c minhook/src/hde/hde64.c
 
@@ -20,14 +24,17 @@ all: minhook $(BIN)
 minhook:
 	@if [ ! -d "minhook" ]; then git clone --depth 1 https://github.com/TsudaKageyu/minhook.git minhook; fi
 
-template_proxy.dll: $(DLL_SRCS) stub.def
-	$(WIN_CC) $(CFLAGS) -Iminhook/include $(DLL_SRCS) src/stub.def -o template_proxy.dll -shared -lpsapi -static-libgcc
+$(GEN_DIR):
+	mkdir -p $(GEN_DIR)
 
-src/embedded_dll.h: template_proxy.dll
-	xxd -i template_proxy.dll > src/embedded_dll.h
+$(TPL_DLL): $(DLL_SRCS) stub.def | $(GEN_DIR)
+	$(WIN_CC) $(CFLAGS) -Iminhook/include $(DLL_SRCS) stub.def -o $(TPL_DLL) -shared -lpsapi -static-libgcc
 
-$(BIN): patcher.c src/embedded_dll.h
-	$(HOST_CC) $(CFLAGS) bin.c -o $(BIN)
+$(EMB_HDR): $(TPL_DLL) | $(GEN_DIR)
+	xxd -i $(TPL_DLL) > $(EMB_HDR)
+
+$(BIN): bin.c $(EMB_HDR)
+	$(HOST_CC) $(CFLAGS) -I$(GEN_DIR) bin.c -o $(BIN)
 
 clean:
-	rm -f patcher patcher.exe template_proxy.dll src/embedded_dll.h
+	rm -rf $(GEN_DIR) $(BIN) patcher.exe
