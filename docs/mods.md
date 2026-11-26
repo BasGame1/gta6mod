@@ -1,6 +1,6 @@
 # ModLoader Usage & Mod Creation Guide
 
-This guide covers installing the mod loader onto a target DLL and creating file-replacement mods for the game.
+This guide covers installing the mod loader onto a target DLL, creating file-replacement mods, writing C11 `.asi` mods using `sdk/game.h`, and using the live debug console.
 
 ## 1. Installing the ModLoader
 
@@ -10,7 +10,7 @@ Run the standalone `patcher` binary and pass the path to a non-system DLL inside
 * `amd_fidelityfx_loader_xbox.dll` (Primary recommendation)
 * `libHttpClient.GDK.dll` (Alternative if the first DLL is unused in your launch configuration)
 
-*(Avoid patching MSVC runtime DLLs like `msvcp140.dll` or `concrt140.dll`, as the loader itself relies on standard runtime initialization.)*
+*(Avoid patching MSVC runtime DLLs like `msvcp140.dll` or `concrt140.dll`, as the loader relies on standard runtime initialization.)*
 
 ### Installation Command
 On Linux:
@@ -22,49 +22,66 @@ On Windows:
     patcher.exe "C:\Path\To\Game\amd_fidelityfx_loader_xbox.dll"
 
 ### What Happens on Installation
-1. The original DLL is backed up to `amd_fidelityfx_loader_xbox_orig.dll` (if a backup already exists, it is preserved).
-2. The proxy mod loader DLL is written to `amd_fidelityfx_loader_xbox.dll` with all original exports forwarded to `_orig.dll`.
-3. A `mods/` directory is created in the same folder.
+1. Prints the ASCII `logo()` banner and `GTALoader Patcher v1` (`VERSION`).
+2. Backs up the original DLL to `<name>_orig.dll` (preserving any existing backup).
+3. Installs the proxy mod loader DLL with all original exports forwarded to `_orig.dll` and preserves the local `ModSDK_GetAPI` export.
+4. Creates a `mods/` directory in the same folder.
 
-## 2. Verifying Installation & Discovering File Paths
+## 2. File & Asset Replacement (`mods/` & `load_order.txt`)
 
-1. Launch `game_scarlett_master.exe` normally.
-2. Open the newly generated `modloader.log` file in the game's root directory.
-3. Confirm the startup lines appear:
+On launch, `modloader.log` records every file and archive path resolved by `FUN_1411348f0`:
 
-       [Init] ModLoader attached.
-       [OK] Hooked FUN_1411348f0.
+    [Init] ModLoader attached.
+    [OK] Hooked FUN_1411348f0.
+    [Resolve] D:\Game\common.rpf
+      -> Redirected: D:\Game\mods\common.rpf
 
-4. Below those lines, every file and archive path resolved by the engine is recorded:
+Override resolution order:
+1. Dynamic paths registered via `load_assets(path)` (supports `"mods/my_mod/file.rpf"`, `"virtual.rpf=mods/my_mod/override.rpf"`, or directory paths).
+2. Priority subdirectories listed one per line in `mods/load_order.txt`.
+3. Default fallback `mods/<basename>`.
 
-       [Resolve] D:\Game\common.rpf
-       [Resolve] D:\Game\script.rpf
-       [Resolve] D:\Game\data\levels.meta
-
-## Creating & Installing Mods
-
-> [!IMPORTANT]
-> The loader matches files by their **base filename** inside the `mods/` directory.
-
-- **Locate the target filename** from `modloader.log` (for example, `common.rpf`, `script.rpf`, or a loose `.meta` / `.xml` file).
-- **Place your modified copy** directly inside the `mods/` folder using that exact filename:
-
-       GameRoot/
-       ├── main.exe
-       ├── modified.dll       (The patched dll)
-       ├── original_orig.dll  (Original dll, just for backup, it is safe to remove (not recommended))
-       ├── modloader.log
-       └── mods/ (All files to replace with)
-           ├── modified.rpf
-           └── modified.dll
-
-- **Launch the game.** Check `modloader.log` to confirm the override triggered:
-
-       [Resolve] D:\Game\original.rpf
-         -> Redirected: D:\Game\mods\modified.rpf
-
-## Uninstalling
-- Delete the modified dll and rename the original with `orig` text tp the original name
 > [!TIP]
-> **Path Length Limit:** Keep the game's installation path reasonably short (under ~220 characters). The game allocates a fixed 256-character wide buffer for resolved paths; if the full path to `mods\<filename>` exceeds 255 characters, the redirect is safely skipped to prevent buffer truncation.
-> **Archive Headers (`RDS5` / `.rpf`):** When replacing `.rpf` containers, ensure your modified archive preserves the expected container header (`RDS5` / RPF structure) and platform encryption/unencrypted flags expected by `FUN_140f435f0` and `DAT_1478f5e78`.
+> Keep the game path short (under ~220 chars): the engine allocates a 256-`WCHAR` path buffer, so redirects exceeding 254 characters are safely skipped.
+
+## 3. Creating C11 `.asi` Mods (`sdk/game.h`)
+
+Compile native mods against `sdk/game.h` (`MODLOADER_API_VERSION == 1`) into `.asi` DLLs and place them in `mods/`:
+
+```c
+#define SCRIPTS true
+#include "game.h"
+
+MOD_EXPORT void __cdecl Mod_Entry(const GameAPI *api) {
+    g_api = api;
+    debug(true);
+    load_assets("mods/my_mod/custom_car.rpf");
+    script("mods/my_mod/startup.script");
+}
+```
+
+### Key `GameAPI` Functions
+* **Assets & Code:** `load_assets(path)`, `load_code(path, trigger, filter_arg)` (`X_BOOT`, `X_LOADASSET`, `X_EVENT`, `X_LOADCODE`), `script(path)` (blocked unless `#define SCRIPTS true` is set before `#include "game.h"`).
+* **Events & Watchdogs:** `start_game(cb, ud)`, `death(cb, ud)`, `action(type, cb, ud)`, `env_action(type, cb, ud)`, `destroy(handle)`.
+* **Hooking:** `hook(rva_or_addr, detour_fn, &original_fn)`, `destroy_fun(target_addr)`.
+* **Gameplay & Telemetry:** `day()`, `night()`, `money(delta)`, `tp(x, y, z)`, `spawn_npc(model, x, y, z)`, `spawn(item, x, y, z)`, `get_player_pos(&x, &y, &z)`, `get_fps()`, `log(msg)`, `debug(enable)`.
+
+*(Gameplay functions resolve RVAs from `sdk/native.h`; unconfirmed `0x00000000ULL` offsets safely log a notice and return `false` / `0` without crashing.)*
+
+Build the included example (`sdk/example/test.c` -> `gen/example_mod.asi`) via:
+
+    make
+
+## 4. Live Debug Console
+
+Calling `debug(true)` opens an interactive Win32 console displaying `logo()`, `VERSION`, and a live FPS/position title-bar HUD. Supported commands:
+
+* `day` / `night` — Set time of day
+* `money <delta>` — Adjust player cash
+* `tp <x> <y> <z>` — Teleport player
+* `spawn_npc <id> <x> <y> <z>` / `spawn <id> <x> <y> <z>` — Spawn ped/entity
+* `load_assets <path>` — Register dynamic asset override
+* `death` — Trigger `EVT_DEATH` watchdogs
+* `script <path>` — Execute a `.script` command file
+* `pos` / `fps` — Print player coordinates / FPS
+* `logo` / `info` / `help` — Print banner, `VERSION`, or command list

@@ -1,55 +1,60 @@
-# Code
+# Internal Architecture
 
-This document describes the structure of the standalone `patcher` binary and the embedded proxy DLL (`src/`).
+This document describes the structure of the standalone `patcher` binary, the embedded proxy DLL (`src/`), and the C11 mod SDK (`sdk/`).
 
 ## Layout
 
-    modloader/
-    ├── Makefile          # Two-stage build: compiles template DLL -> embeds header -> builds patcher
-    ├── patcher.c         # Self-contained CLI installer and PE export table builder
-    ├── stub.def      # Minimal export definition for building `template_proxy.dll`
-    └── src/
-        ├── modloader.h   # Shared internal API between DLL modules
-        ├── dllmain.c    # Windows DLL entry point (DllMain)
-        ├── hook.c        # AOB memory scanner and MinHook path detour
-        └── logger.c      # Win32 UTF-16 file logger (modloader.log)       
-## C files of the project
+    mods/
+    ├── Makefile              # Builds gen/template_proxy.dll -> gen/embedded_dll.h -> patcher + gen/example_mod.asi
+    ├── bin.c                 # Self-contained CLI installer and PE export table (.edata) builder
+    ├── stub.def              # Base export definition (ModLoader_InitStub, ModSDK_GetAPI)
+    ├── src/
+    │   ├── modloader.h       # Internal declarations and #define VERSION 1
+    │   ├── logo.c            # ASCII banner printed by patcher and debug console
+    │   ├── dllmain.c         # DllMain, ModSDK_GetAPI, and GameAPI implementation
+    │   ├── hooker.c          # AOB scanner, FUN_1411348f0 path redirector, load_order.txt & MinHook detours
+    │   ├── logger.c          # Win32 UTF-16 file logger (modloader.log)
+    │   ├── events.c          # Event watchdogs and code trigger loader (X_BOOT/X_LOADASSET/X_EVENT/X_LOADCODE)
+    │   ├── script_vm.c       # Sandboxed .script command interpreter
+    │   └── console.c         # Live interactive Win32 debug console and title-bar telemetry HUD
+    └── sdk/
+        ├── game.h            # Portable flat C ABI (GameAPI, MODLOADER_API_VERSION, SCRIPTS guard)
+        ├── native.h          # Game native RVAs and AOB metadata
+        └── example/test.c    # Example mod built to gen/example_mod.asi
 
-### `src/dll_main.c`
-* Exports a dummy symbol (`ModLoader_InitStub`) so the linker generates a valid PE header layout when building `template_proxy.dll`.
-* On `DLL_PROCESS_ATTACH`, calls `DisableThreadLibraryCalls()` to suppress thread creation notifications, initializes `modloader.log`, and synchronously calls `hook_install()` so even the earliest boot assets are intercepted.
-* On `DLL_PROCESS_DETACH`, removes the MinHook trampoline and closes the log handle.
+## Core Components
 
-### `src/hook.c`
-* **`find_pattern()`:** Uses `GetModuleHandleW(NULL)` and `GetModuleInformation()` to scan the executable's loaded memory range for `TARGET_AOB`.
-* **`Detour_ResolvePath()`:**
-  1. Invokes `Original_ResolvePath(outWidePath, inUtf8Path)` so the engine resolves virtual prefixes into a standard Win32 wide path.
-  2. Extracts the base filename (`basename_w()`) and checks `mods\<filename>` via `GetFileAttributesW()`.
-  3. If the modded file exists and its `GetFullPathNameW()` length fits within the caller's 256-`WCHAR` stack buffer (`< 255` characters), overwrites `outWidePath` in place.
+### `src/modloader.h` & `src/logo.c`
+* Defines `#define VERSION 1` and `void logo(void)`.
+* Compiled into both `patcher` (`bin.c`) and `gen/template_proxy.dll` so both display the startup banner and version.
 
-### `src/logger.c`
-* Uses raw Win32 `CreateFileW` (`FILE_APPEND_DATA`) and `WriteFile` instead of C stdio streams to avoid CRT initialization locks during `DllMain`.
+### `src/dllmain.c`
+* Exports `ModLoader_InitStub` and `ModSDK_GetAPI()` returning `&g_exposed_api` (`api_version = VERSION`).
+* Implements the full `GameAPI` vtable wired to `hooker.c`, `events.c`, `script_vm.c`, `console.c`, `logger.c`, and `sdk/native.h`.
+* On `DLL_PROCESS_ATTACH`, initializes `modloader.log`, installs the `FUN_1411348f0` hook, and launches a boot worker thread to load `mods/*.asi` and fire `EVT_START_GAME`.
+* On `DLL_PROCESS_DETACH`, closes the debug console, uninitializes MinHook detours, and closes `modloader.log`.
 
-## `patcher.c`
+### `src/hooker.c`
+* **`find_pattern()`:** Scans the main executable image via `GetModuleInformation()` for `TARGET_AOB` (`FUN_1411348f0`).
+* **`Detour_ResolvePath()`:** Resolves `outWidePath` via `Original_ResolvePath()`, then checks dynamic `load_assets()` mappings, `mods/load_order.txt` priority directories, and `mods/<basename>` before notifying `X_LOADASSET` triggers.
+* **`hook_add_detour()` / `hook_remove_detour()`:** Backs `GameAPI.hook` and `GameAPI.destroy_fun` via `MH_CreateHook` + `MH_EnableHook` and `MH_DisableHook` + `MH_RemoveHook`.
 
-`patcher.c` compiles into a single binary with zero runtime dependencies (no external compilers, scripts, or source folders required).
+### `src/events.c` & `src/script_vm.c`
+* `events.c` manages up to 256 active event watchdogs (`on_start_game`, `on_death`, `on_action`, `on_env_action`, `destroy`) and deferred `load_code()` triggers (`X_BOOT`, `X_LOADASSET`, `X_EVENT`, `X_LOADCODE`).
+* `script_vm.c` runs `.script` files only when the caller sets `#define SCRIPTS true` before including `sdk/game.h` (or via the live debug console).
 
-1. **Embedded Payload (`src/embedded_dll.h`):** At build time, `Makefile` compiles `src/*.c` and `minhook` into `template_proxy.dll`, then converts it via `xxd -i` into a C byte array (`template_proxy_dll[]`) compiled directly into `patcher`.
-2. **PE Export Reader (`read_pe_exports()`):** Parses the target DLL's DOS header (`0x3C`), PE File Header, Optional Header (`PE32` vs `PE32+`), and Section Table to translate the Export Directory RVA into raw file offsets, extracting all function names and ordinals.
-3. **Dynamic `.edata` Builder (`write_patched_proxy_dll()`):**
-   * Copies `template_proxy_dll[]` into a new buffer aligned to the PE `SectionAlignment` and `FileAlignment`.
-   * Constructs a complete `IMAGE_EXPORT_DIRECTORY`, Export Address Table (EAT), Name Pointer Table (NPT), and Ordinal Table inside a newly appended `.edata` section.
-   * Sets each EAT entry's RVA to point inside the `.edata` section to an ASCII forwarder string (`<target>_orig.<FunctionName>`), which instructs the Windows PE loader to forward calls automatically.
-   * Updates `NumberOfSections`, `SizeOfImage`, and the Export Data Directory entry (`DataDirectory[0]`) before writing the final DLL to disk.
+### `src/console.c`
+* Allocates a Win32 console on `debug(true)`, prints `logo()` and `VERSION`, updates the window title with live FPS/player coordinates (`debug_update_telemetry_title()`), and dispatches interactive commands to `vm_exec_command()`.
+
+### `bin.c`
+* Prints `logo()` and `GTALoader Patcher v<VERSION>`.
+* Embeds `gen/embedded_dll.h` (`gen_template_proxy_dll[]`) with zero runtime dependencies.
+* Parses target DLL exports (`read_pe_exports()`), preserves `ModSDK_GetAPI`'s local RVA from the template DLL, sorts the combined Name Pointer Table, and appends a `.edata` section forwarding original exports to `<name>_orig.<ExportName>`.
 
 ## Building from Source
 
-### Linux (Cross-compiling for Windows x64)
-Requires `gcc`, `x86_64-w64-mingw32-gcc`, `xxd`, and `git`:
+Requires `gcc`, `x86_64-w64-mingw32-gcc`, `xxd`, and `git` (Linux) or MSYS2/MinGW-w64 (Windows):
 
-    make
+    make clean && make
 
-### Windows (MSYS2 / MinGW-w64)
-Requires `gcc`, `xxd` (or `vim` tools), and `git`:
-
-    make
+All generated artifacts (`template_proxy.dll`, `embedded_dll.h`, `example_mod.asi`) are placed in `gen/`.
