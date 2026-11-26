@@ -25,6 +25,15 @@ void log_line(const wchar_t *msg) {
     }
 }
 
+void log_line_utf8(const char *msg) {
+    if (!msg) return;
+    wchar_t wbuf[1024];
+    int n = MultiByteToWideChar(CP_UTF8, 0, msg, -1, wbuf, (int)(sizeof(wbuf) / sizeof(wbuf[0])));
+    if (n > 0) {
+        log_line(wbuf);
+    }
+}
+
 void log_close(void) {
     if (g_log != INVALID_HANDLE_VALUE) {
         CloseHandle(g_log);
