@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
-#include "gen/embedded_dll.h"
+#include "embedded_dll.h"
 
 #ifdef _WIN32
   #include <direct.h>
@@ -40,6 +40,13 @@ static int file_exists(const char *path) {
     FILE *f = fopen(path, "rb");
     if (f) { fclose(f); return 1; }
     return 0;
+}
+
+static char *dup_str(const char *s) {
+    size_t len = strlen(s) + 1;
+    char *copy = (char *)malloc(len);
+    if (copy) memcpy(copy, s, len);
+    return copy;
 }
 
 static int read_pe_exports(const char *dll_path, char ***out_names, uint16_t **out_ords, uint32_t *out_base, uint32_t *out_count) {
@@ -99,7 +106,7 @@ static int read_pe_exports(const char *dll_path, char ***out_names, uint16_t **o
         uint32_t n_rva = *(uint32_t *)(buf + names_off + i * 4);
         uint16_t ord   = *(uint16_t *)(buf + ords_off + i * 2);
         uint32_t n_off = rva_to_offset(n_rva, secs, num_secs);
-        names[i] = strdup((const char *)(buf + n_off));
+        names[i] = dup_str((const char *)(buf + n_off));
         ords[i]  = ord;
     }
 
@@ -115,12 +122,12 @@ static int read_pe_exports(const char *dll_path, char ***out_names, uint16_t **o
 
 static int write_patched_proxy_dll(const char *out_path, const char *dll_name, const char *fwd_mod,
                                    char **names, const uint16_t *ords, uint32_t base, uint32_t count) {
-    uint32_t tpl_size = template_proxy_dll_len;
-    uint32_t pe_off   = *(uint32_t *)(template_proxy_dll + 0x3C);
-    uint16_t num_secs = *(uint16_t *)(template_proxy_dll + pe_off + 6);
-    uint16_t opt_size = *(uint16_t *)(template_proxy_dll + pe_off + 20);
+    uint32_t tpl_size = gen_template_proxy_dll_len;
+    uint32_t pe_off   = *(uint32_t *)(gen_template_proxy_dll + 0x3C);
+    uint16_t num_secs = *(uint16_t *)(gen_template_proxy_dll + pe_off + 6);
+    uint16_t opt_size = *(uint16_t *)(gen_template_proxy_dll + pe_off + 20);
 
-    uint8_t *opt_hdr  = (uint8_t *)(template_proxy_dll + pe_off + 24);
+    uint8_t *opt_hdr  = (uint8_t *)(gen_template_proxy_dll + pe_off + 24);
     uint32_t sec_align  = *(uint32_t *)(opt_hdr + 32);
     uint32_t file_align = *(uint32_t *)(opt_hdr + 36);
 
@@ -160,7 +167,7 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
 
     uint8_t *out_buf = (uint8_t *)calloc(1, total_file_sz);
     if (!out_buf) return -1;
-    memcpy(out_buf, template_proxy_dll, tpl_size);
+    memcpy(out_buf, gen_template_proxy_dll, tpl_size);
 
     uint8_t *edata = out_buf + new_rptr;
     *(uint32_t *)(edata + 12) = new_vaddr + str_off; /* Name RVA */
@@ -238,7 +245,7 @@ int main(int argc, char **argv) {
         strncpy(dll_filename, target_path, sizeof(dll_filename) - 1);
     }
 
-    strncpy(base_name, dll_filename, sizeof(base_name) - 1);
+    snprintf(base_name, sizeof(base_name), "%s", dll_filename);
     char *dot = strrchr(base_name, '.');
     if (dot) *dot = '\0';
 
