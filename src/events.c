@@ -1,0 +1,229 @@
+#include "modloader.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+#define MAX_WATCHDOGS    256
+#define MAX_PENDING_CODE 128
+
+typedef struct {
+    uint64_t handle;
+    bool active;
+    GameEventType event_type;
+    ModCallbackFn simple_cb;
+    ActionCallbackFn action_cb;
+    void *user_data;
+} WatchdogEntry;
+
+typedef struct {
+    bool active;
+    ExecTrigger trigger;
+    char path[MAX_PATH];
+    char filter[MAX_PATH];
+} PendingCodeEntry;
+
+static WatchdogEntry g_watchdogs[MAX_WATCHDOGS];
+static PendingCodeEntry g_pending_code[MAX_PENDING_CODE];
+static uint64_t g_nextHandle = 1;
+
+static const char *event_name_str(GameEventType type) {
+    switch (type) {
+        case EVT_START_GAME:     return "EVT_START_GAME";
+        case EVT_DEATH:          return "EVT_DEATH";
+        case EVT_PICKUP:         return "EVT_PICKUP";
+        case EVT_DROP:           return "EVT_DROP";
+        case EVT_BUY:            return "EVT_BUY";
+        case EVT_MONEY_DECREASE: return "EVT_MONEY_DECREASE";
+        case EVT_MONEY_INCREASE: return "EVT_MONEY_INCREASE";
+        case EVT_DAY_START:      return "EVT_DAY_START";
+        case EVT_NIGHT_START:    return "EVT_NIGHT_START";
+        case EVT_NPC_SPAWNED:    return "EVT_NPC_SPAWNED";
+        case EVT_CUSTOM:         return "EVT_CUSTOM";
+        default:                 return "EVT_UNKNOWN";
+    }
+}
+
+static bool ci_contains(const char *haystack, const char *needle) {
+    if (!needle || needle[0] == '\0') return true;
+    if (!haystack) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p; ++p) {
+        size_t i = 0;
+        while (i < nlen && p[i] &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            i++;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static void code_notify_loaded(const char *code_path) {
+    for (size_t i = 0; i < MAX_PENDING_CODE; ++i) {
+        if (!g_pending_code[i].active || g_pending_code[i].trigger != X_LOADCODE) continue;
+        if (ci_contains(code_path, g_pending_code[i].filter)) {
+            char next_path[MAX_PATH];
+            strncpy(next_path, g_pending_code[i].path, MAX_PATH - 1);
+            next_path[MAX_PATH - 1] = '\0';
+            g_pending_code[i].active = false;
+            code_load(next_path, X_BOOT, NULL);
+        }
+    }
+}
+
+static bool exec_code_now(const char *code_path) {
+    if (!code_path || code_path[0] == '\0') return false;
+    const char *dot = strrchr(code_path, '.');
+    if (dot && _stricmp(dot, ".script") == 0) {
+        bool ok = vm_run_script_file(code_path, true);
+        if (ok) code_notify_loaded(code_path);
+        return ok;
+    }
+
+    HMODULE hMod = LoadLibraryA(code_path);
+    if (!hMod) {
+        log_line_utf8("[Code] Failed to LoadLibrary mod.");
+        return false;
+    }
+
+    typedef void (__cdecl *ModEntryFn)(const GameAPI *);
+    ModEntryFn entry = (ModEntryFn)(void *)GetProcAddress(hMod, "Mod_Entry");
+    if (entry) {
+        entry(&g_exposed_api);
+    }
+    log_line_utf8("[Code] Loaded native mod.");
+    code_notify_loaded(code_path);
+    return true;
+}
+
+bool code_load(const char *code_path, ExecTrigger trigger, const char *filter_arg) {
+    if (!code_path || code_path[0] == '\0') return false;
+    if (trigger == X_BOOT) {
+        return exec_code_now(code_path);
+    }
+    for (size_t i = 0; i < MAX_PENDING_CODE; ++i) {
+        if (!g_pending_code[i].active) {
+            g_pending_code[i].active = true;
+            g_pending_code[i].trigger = trigger;
+            strncpy(g_pending_code[i].path, code_path, MAX_PATH - 1);
+            g_pending_code[i].path[MAX_PATH - 1] = '\0';
+            if (filter_arg) {
+                strncpy(g_pending_code[i].filter, filter_arg, MAX_PATH - 1);
+                g_pending_code[i].filter[MAX_PATH - 1] = '\0';
+            } else {
+                g_pending_code[i].filter[0] = '\0';
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+void code_notify_asset(const wchar_t *resolved_path) {
+    if (!resolved_path) return;
+    char utf8[MAX_PATH * 2];
+    if (WideCharToMultiByte(CP_UTF8, 0, resolved_path, -1, utf8, sizeof(utf8), NULL, NULL) <= 0) {
+        return;
+    }
+    for (size_t i = 0; i < MAX_PENDING_CODE; ++i) {
+        if (!g_pending_code[i].active || g_pending_code[i].trigger != X_LOADASSET) continue;
+        if (ci_contains(utf8, g_pending_code[i].filter)) {
+            char next_path[MAX_PATH];
+            strncpy(next_path, g_pending_code[i].path, MAX_PATH - 1);
+            next_path[MAX_PATH - 1] = '\0';
+            g_pending_code[i].active = false;
+            exec_code_now(next_path);
+        }
+    }
+}
+
+void code_notify_event(GameEventType type, const char *detail) {
+    const char *ename = event_name_str(type);
+    const char *short_name = ename + 4; /* skip "EVT_" */
+    char numbuf[16];
+    snprintf(numbuf, sizeof(numbuf), "%d", (int)type);
+
+    for (size_t i = 0; i < MAX_PENDING_CODE; ++i) {
+        if (!g_pending_code[i].active || g_pending_code[i].trigger != X_EVENT) continue;
+        const char *f = g_pending_code[i].filter;
+        if (f[0] == '\0' ||
+            _stricmp(f, ename) == 0 ||
+            _stricmp(f, short_name) == 0 ||
+            strcmp(f, numbuf) == 0 ||
+            (detail && ci_contains(detail, f))) {
+            char next_path[MAX_PATH];
+            strncpy(next_path, g_pending_code[i].path, MAX_PATH - 1);
+            next_path[MAX_PATH - 1] = '\0';
+            g_pending_code[i].active = false;
+            exec_code_now(next_path);
+        }
+    }
+}
+
+void code_notify_boot_dir(void) {
+    WIN32_FIND_DATAA fd;
+    HANDLE hFind = FindFirstFileA("mods\\*.asi", &fd);
+    if (hFind == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            char full[MAX_PATH + 16];
+            snprintf(full, sizeof(full), "mods\\%s", fd.cFileName);
+            code_load(full, X_BOOT, NULL);
+        }
+    } while (FindNextFileA(hFind, &fd));
+    FindClose(hFind);
+}
+
+uint64_t events_register_simple(GameEventType type, ModCallbackFn cb, void *user_data) {
+    for (size_t i = 0; i < MAX_WATCHDOGS; ++i) {
+        if (!g_watchdogs[i].active) {
+            g_watchdogs[i].handle = g_nextHandle++;
+            g_watchdogs[i].active = true;
+            g_watchdogs[i].event_type = type;
+            g_watchdogs[i].simple_cb = cb;
+            g_watchdogs[i].action_cb = NULL;
+            g_watchdogs[i].user_data = user_data;
+            return g_watchdogs[i].handle;
+        }
+    }
+    return 0;
+}
+
+uint64_t events_register_action(GameEventType type, ActionCallbackFn cb, void *user_data) {
+    for (size_t i = 0; i < MAX_WATCHDOGS; ++i) {
+        if (!g_watchdogs[i].active) {
+            g_watchdogs[i].handle = g_nextHandle++;
+            g_watchdogs[i].active = true;
+            g_watchdogs[i].event_type = type;
+            g_watchdogs[i].simple_cb = NULL;
+            g_watchdogs[i].action_cb = cb;
+            g_watchdogs[i].user_data = user_data;
+            return g_watchdogs[i].handle;
+        }
+    }
+    return 0;
+}
+
+bool events_destroy_handle(uint64_t handle) {
+    if (handle == 0) return false;
+    for (size_t i = 0; i < MAX_WATCHDOGS; ++i) {
+        if (g_watchdogs[i].active && g_watchdogs[i].handle == handle) {
+            g_watchdogs[i].active = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+void events_fire(GameEventType type, int64_t value, const char *detail) {
+    for (size_t i = 0; i < MAX_WATCHDOGS; ++i) {
+        if (!g_watchdogs[i].active || g_watchdogs[i].event_type != type) continue;
+        if (g_watchdogs[i].simple_cb) {
+            g_watchdogs[i].simple_cb(g_watchdogs[i].user_data);
+        } else if (g_watchdogs[i].action_cb) {
+            g_watchdogs[i].action_cb(type, value, detail, g_watchdogs[i].user_data);
+        }
+    }
+    code_notify_event(type, detail);
+}
