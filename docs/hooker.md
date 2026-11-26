@@ -1,46 +1,46 @@
 # How the ModLoader Hooks Into the Game
 
 > [!IMPORTANT]
-> This project has been build around the XBOX version of the game, but it should work with any dll of any version
+> Built around the Xbox Scarlett (`game_scarlett_master.exe`) version of the game, while remaining compatible with any PE/x64 game DLL.
 
-This document explains the injection and runtime hooking architecture used to intercept file and archive loading in `game_scarlett_master.exe` without modifying the original game executable [totally sure].
+This document explains the injection and runtime hooking architecture used to intercept file/archive loading and attach mod detours in `game_scarlett_master.exe` without modifying the game executable.
 
-## Entry Point:
+## Entry Point
 
-Instead of using an external process injector, the mod loader disguises itself as a legitimate non-system DLL loaded by the game at startup (such as `amd_fidelityfx_loader_xbox.dll` or `libHttpClient.GDK.dll`) [sure].
+Instead of using an external process injector, the mod loader disguises itself as a legitimate non-system DLL loaded by the game at startup (such as `amd_fidelityfx_loader_xbox.dll` [5 exports], `amd_fidelityfx_upscaler_xbox.dll` [5], `XboxBvhBuilder.dll` [12], `XCurl.dll` [61], `Bink2Scarlett.dll` [74], or `libHttpClient.GDK.dll` [129]).
 
-1. **Backup:** The original DLL is renamed to `<name>_orig.dll` (e.g., `amd_fidelityfx_loader_xbox_orig.dll`) [sure].
-2. **Replacement:** Our compiled proxy DLL takes the original filename (`amd_fidelityfx_loader_xbox.dll`) [sure].
-3. **Export Forwarding (`.edata`):** When the Windows/GDK loader maps `game_scarlett_master.exe` into memory, it loads our proxy DLL and resolves all imported functions through a custom `.edata` export section. Every export entry is a forwarder string (`ExportName -> amd_fidelityfx_loader_xbox_orig.ExportName`), so the Windows loader transparently routes legitimate graphics/network calls to the original library while executing our `DllMain` immediately on `DLL_PROCESS_ATTACH` [sure].
+1. **Backup:** The original DLL is renamed to `<name>_orig.dll` (e.g., `amd_fidelityfx_loader_xbox_orig.dll`).
+2. **Replacement:** Our compiled proxy DLL takes the original filename (`amd_fidelityfx_loader_xbox.dll`).
+3. **Export Forwarding (`.edata`) & SDK Export:** When the Windows/GDK loader maps `game_scarlett_master.exe` into memory, it loads our proxy DLL and resolves all imported functions through a custom `.edata` export section. Every original export entry is a forwarder string (`ExportName -> <name>_orig.ExportName`), while the local `ModSDK_GetAPI` export is preserved so `.asi`/`.dll` mods can also query `GameAPI` dynamically regardless of which DLL was patched.
 
-## Target Function:
+## Target Path Resolver
 
-Static analysis of `game_scarlett_master.exe` revealed that both archive mounts (`.rpf` / `"RDS5"` containers via `FUN_140f435f0`, `FUN_1428c8be0`, and `FUN_1428c9cd0`) and individual loose file reads (`FUN_141b98040`) route their paths through a single central conversion routine before calling `GetFileAttributesW` or `CreateFileW` [sure]:
+Static analysis of `game_scarlett_master.exe` revealed that `"RDS5"` (`0x35534452`) `.ttpf` container reads (`FUN_140f435f0`), `"RPF9"` (`0x52504639`) `.rpf` archive mounts (`FUN_140fc21c0`, `FUN_141fb2600`), DirectStorage mounts (`FUN_1428c8be0`, `FUN_1428c9cd0`, `FUN_1428c9460`), and loose file reads route their paths through a single central UTF-8 to UTF-16 conversion routine before `GetFileAttributesW` / `CreateFileW`:
 
 ```c
 LPWSTR __fastcall FUN_1411348f0(LPWSTR outWidePath, const char *inUtf8Path);
 ```
+
 ## Bypassing ASLR via AOB Scanning
 
-Because Address Space Layout Randomization (ASLR) shifts the base address of `game_scarlett_master.exe` on every launch, hardcoded addresses like `0x1411348f0` cannot be used directly.
-
-On `DLL_PROCESS_ATTACH`, `hook_install()` queries the live base address and image size of the main module using `GetModuleInformation` and scans `.text` memory for the unique 20 byte machine code prologue of `FUN_1411348f0`:
+Because ASLR shifts the base address of `game_scarlett_master.exe` on every launch, `hook_install()` queries the live base address and image size via `GetModuleInformation()` and scans for the 20-byte machine code prologue of `FUN_1411348f0`:
 
     56 57 48 81 EC 38 01 00 00 48 8D 7C 24 30 48 89 CE 48 89 F9
 
->[!IMPORTANT]
-> The scan stops right before the `E8` relative `CALL` instruction so minor binary patches do not break pattern matching.)*
+## MinHook & Multi-Mod Redirect Resolution
 
-## MinHook
+Once `find_pattern()` locates `FUN_1411348f0` in RAM, MinHook installs a trampoline (`Original_ResolvePath`) and routes calls through `Detour_ResolvePath`:
 
-Once `find_pattern()` locates the live address of `FUN_1411348f0` in RAM:
+1. Calls `Original_ResolvePath(outWidePath, inUtf8Path)` so the engine populates `outWidePath`.
+2. Logs `[Resolve] <outWidePath>` to `modloader.log`.
+3. Resolves overrides in priority order:
+   - Dynamic virtual-to-modded mappings registered at runtime via `GameAPI.load_assets(path)` (supports `"mods/my_mod/file.rpf"`, `"virtual.rpf=mods/my_mod/override.rpf"`, or directory paths).
+   - Priority directories listed in `mods/load_order.txt` (`mods/<dir>/<basename>`).
+   - Default fallback `mods/<basename>`.
+4. If the replacement file exists and its `GetFullPathNameW()` path is `< 255` characters, overwrites `outWidePath` in place and notifies any pending `X_LOADASSET` code triggers.
 
-1. **Trampoline Allocation:** MinHook allocates an executable memory page near the target function and copies the overwritten prologue instructions into it (`Original_ResolvePath`).
-2. **Detour Patch:** MinHook overwrites the first bytes of `FUN_1411348f0` with an unconditional `JMP` pointing to `Detour_ResolvePath`.
-3. **Execution Flow:**
-   Game calls FUN_1411348f0(outBuf, utf8Path)
-     -> Jumps to Detour_ResolvePath(outBuf, utf8Path)
-          -> Calls Original_ResolvePath(outBuf, utf8Path) (populates outBuf)
-          -> Logs resolved path to modloader.log
-          -> Checks if mods/<filename> exists on disk
-          -> Overwrites outBuf with absolute path to mods/<filename> if found
+## General Runtime Detours (`hook` / `destroy_fun`)
+
+Mods can install and remove arbitrary MinHook detours via `GameAPI`:
+- `hook(rva_or_addr, detour_fn, &original_fn)`: Automatically resolves RVAs `< SizeOfImage` against the game module base (or uses absolute addresses directly), then calls `MH_CreateHook` + `MH_EnableHook`.
+- `destroy_fun(target_addr)`: Calls `MH_DisableHook` + `MH_RemoveHook` to cleanly detach a mod detour.
