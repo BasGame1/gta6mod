@@ -12,14 +12,16 @@ endif
 GEN_DIR     := gen
 TPL_DLL     := $(GEN_DIR)/template_proxy.dll
 EMB_HDR     := $(GEN_DIR)/embedded_dll.h
+EX_ASI      := $(GEN_DIR)/example_mod.asi
 
 DLL_SRCS    := src/dllmain.c src/hooker.c src/logger.c \
+               src/events.c src/script_vm.c src/console.c src/logo.c \
                minhook/src/buffer.c minhook/src/hook.c \
                minhook/src/trampoline.c minhook/src/hde/hde64.c
 
 .PHONY: all minhook clean
 
-all: minhook $(BIN)
+all: minhook $(BIN) $(EX_ASI)
 
 minhook:
 	@if [ ! -d "minhook" ]; then git clone --depth 1 https://github.com/TsudaKageyu/minhook.git minhook; fi
@@ -28,13 +30,16 @@ $(GEN_DIR):
 	mkdir -p $(GEN_DIR)
 
 $(TPL_DLL): $(DLL_SRCS) stub.def | $(GEN_DIR)
-	$(WIN_CC) $(CFLAGS) -Iminhook/include $(DLL_SRCS) stub.def -o $(TPL_DLL) -shared -lpsapi -static-libgcc
+	$(WIN_CC) $(CFLAGS) -s -Iminhook/include -Isdk -Isrc $(DLL_SRCS) stub.def -o $(TPL_DLL) -shared -lpsapi -static-libgcc
 
 $(EMB_HDR): $(TPL_DLL) | $(GEN_DIR)
 	xxd -i $(TPL_DLL) > $(EMB_HDR)
 
-$(BIN): bin.c $(EMB_HDR)
-	$(HOST_CC) $(CFLAGS) -I$(GEN_DIR) bin.c -o $(BIN)
+$(BIN): bin.c src/logo.c $(EMB_HDR)
+	$(HOST_CC) $(CFLAGS) -I$(GEN_DIR) -Isrc -Isdk bin.c src/logo.c -o $(BIN)
+
+$(EX_ASI): sdk/example/test.c sdk/game.h | $(GEN_DIR)
+	$(WIN_CC) $(CFLAGS) -Isdk sdk/example/test.c -o $(EX_ASI) -shared -static-libgcc
 
 clean:
 	rm -rf $(GEN_DIR) $(BIN) patcher.exe
