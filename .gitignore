@@ -3,8 +3,12 @@
 *.exe
 *.a
 *.o
+gen/
 
 # Ignore game related files
 *.rpf
 *.png
 
+# Ignore output
+patcher
+src/embedded_dll.h
