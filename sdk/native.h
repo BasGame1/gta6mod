@@ -21,7 +21,19 @@
 #define RVA_PTR_CLOCK_TIME         0x0AB5CDD0ULL
 #define RVA_PTR_PLAYER_PED         0x0AB56E38ULL
 
-/* Unconfirmed gameplay mutator offsets in stripped master binary (remain 0x00000000ULL until runtime verification) */
+/*
+ * Internal helper RVAs confirmed by static analysis (not part of GameAPI; use via sdk/game.h hooks only):
+ *   RVA_FN_GET_PLAYER_POS  : void f(undefined1(*out)[16]) — reads DAT_14ab56e38+0x70 (packed sector vec4),
+ *                            then calls RVA_FN_DECODE_SECTOR_POS to unpack to world floats.
+ *   RVA_PTR_PLAYER_PED     : longlong* — pointer to local player CPed object (0 when not in world).
+ *   entity type 3 setter   : RVA 0x02EB0750 (thunk 0x02EB0740) — sets *(obj+0x30)=3, 9 bytes, no ABI for creation.
+ *   g_StatsMgr             : RVA 0x0A922F98 — CStatsMgr singleton pointer.
+ *
+ * Unconfirmed gameplay mutator offsets: none of the candidates in game_scarlett_master.exe
+ * match the GameAPI calling convention ((const char*,float,float,float) or (int64_t)).
+ * CStatsMgr stat-add/set, CPed factory, and teleport are behind internal vtable dispatch;
+ * direct call without full RTTI/runtime resolver is unsafe and left at 0x00000000ULL.
+ */
 #define RVA_FN_ADD_PLAYER_MONEY    0x00000000ULL
 #define RVA_FN_TELEPORT_PLAYER     0x00000000ULL
 #define RVA_FN_SPAWN_PED           0x00000000ULL
