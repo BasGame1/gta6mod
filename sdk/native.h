@@ -13,8 +13,15 @@
 #define RVA_FN_SCRIPT_STORE_INIT   0x05CD9BA0ULL
 #define RVA_FN_AT_STRING_HASH      0x04FC2180ULL
 
-/* Unconfirmed gameplay offsets in stripped master binary (remain 0x00000000ULL until runtime verification) */
-#define RVA_FN_SET_TIME_OF_DAY     0x00000000ULL
+/* Verified gameplay & world/clock RVAs from game_scarlett_master.exe */
+#define RVA_FN_SET_TIME_OF_DAY     0x01AB9B20ULL
+#define RVA_FN_SET_CLOCK_TIME      0x04EBB720ULL
+#define RVA_FN_GET_PLAYER_POS      0x04F93C60ULL
+#define RVA_FN_DECODE_SECTOR_POS   0x04DC3790ULL
+#define RVA_PTR_CLOCK_TIME         0x0AB5CDD0ULL
+#define RVA_PTR_PLAYER_PED         0x0AB56E38ULL
+
+/* Unconfirmed gameplay mutator offsets in stripped master binary (remain 0x00000000ULL until runtime verification) */
 #define RVA_FN_ADD_PLAYER_MONEY    0x00000000ULL
 #define RVA_FN_TELEPORT_PLAYER     0x00000000ULL
 #define RVA_FN_SPAWN_PED           0x00000000ULL
