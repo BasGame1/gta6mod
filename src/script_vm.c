@@ -40,10 +40,19 @@ bool vm_exec_command(const char *line) {
     } else if (strcmp(cmd, "fps") == 0) {
         printf("[Debug] Current FPS: %.1f\n", g_exposed_api.get_fps());
         return true;
+    } else if (strcmp(cmd, "echo") == 0 || strcmp(cmd, "print") == 0 || strcmp(cmd, "log") == 0 || strcmp(cmd, "say") == 0) {
+        const char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        while (*p == ' ' || *p == '\t') p++;
+        printf("%s\n", p);
+        fflush(stdout);
+        g_exposed_api.log(p);
+        return true;
     } else if (strcmp(cmd, "help") == 0) {
         printf("Commands: day | night | money <delta> | tp <x> <y> <z> | "
                "spawn_npc <id> <x> <y> <z> | spawn <id> <x> <y> <z> | "
-               "load_assets <path> | death | script <path> | pos | fps | logo | info\n");
+               "load_assets <path> | death | script <path> | echo <text> | pos | fps | logo | info\n");
         return true;
     } else if (strcmp(cmd, "logo") == 0) {
         logo();

@@ -9,9 +9,7 @@ static DWORD WINAPI debug_console_worker(LPVOID param) {
     (void)param;
     char input[512];
 
-    logo();
-    printf("=== Debug Console v%d ===\n", VERSION);
-    printf("Type 'help' for commands (day, night, money, tp, spawn_npc, spawn, script, pos, fps, logo, info)\n> ");
+    printf("> ");
     fflush(stdout);
 
     while (g_debugActive) {
@@ -48,10 +46,15 @@ void debug_update_telemetry_title(void) {
 void debug_set_enabled(bool enable) {
     if (enable && !g_debugActive) {
         g_debugActive = true;
-        AllocConsole();
-        freopen("CONIN$", "r", stdin);
-        freopen("CONOUT$", "w", stdout);
-        freopen("CONOUT$", "w", stderr);
+        if (GetConsoleWindow() == NULL && AllocConsole()) {
+            freopen("CONIN$", "r", stdin);
+            freopen("CONOUT$", "w", stdout);
+            freopen("CONOUT$", "w", stderr);
+        }
+        logo();
+        printf("=== Debug Console v%d ===\n", VERSION);
+        printf("Type 'help' for commands (day, night, money, tp, spawn_npc, spawn, script, echo, pos, fps, logo, info)\n");
+        fflush(stdout);
         g_consoleThread = CreateThread(NULL, 0, debug_console_worker, NULL, 0, NULL);
     } else if (!enable && g_debugActive) {
         g_debugActive = false;
