@@ -65,3 +65,21 @@ Native modules may also resolve the active `GameAPI` pointer dynamically via `Ge
 | `RVA_FN_GET_PLAYER_POS` | `0x04F93C60ULL` | `FUN_144f93c60`: `GetLocalPlayerPos(align16 float out[4])` |
 | `RVA_FN_DECODE_SECTOR_POS` | `0x04DC3790ULL` | `FUN_144dc3790`: `DecodeEntitySectorVec3V(src16, out16)` |
 | `RVA_PTR_PLAYER_PED` | `0x0AB56E38ULL` | `DAT_14ab56e38`: `g_LocalPlayerPed` (`CPed *`) |
+
+## Unconfirmed / Zero-RVA Gameplay Mutators
+
+The following `sdk/native.h` macros remain `0x00000000ULL`. Static analysis of `game_scarlett_master.exe` could not confirm any internal function with an ABI matching the `GameAPI` signatures required for safe invocation:
+
+| Constant | Reason `0x00000000ULL` |
+| :--- | :--- |
+| `RVA_FN_ADD_PLAYER_MONEY` | `CStatsMgr` stat mutators use vtable dispatch + internal JOAAT stat hash; no `(int64_t delta)` wrapper found |
+| `RVA_FN_TELEPORT_PLAYER` | Entity position is packed as a sector-offset `int16[4]` at `CPed+0x70`; no `(float x, float y, float z)` setter confirmed |
+| `RVA_FN_SPAWN_PED` | CPed factory (`FUN_142eb0750`) is a 9-byte entity-type setter, not a `(const char*, float, float, float)` constructor |
+| `RVA_FN_SPAWN_ENTITY` | Same as above — no confirmed `CEntity` creator with matching ABI |
+| `RVA_PTR_PLAYER_COORDS` | Coords at `*(g_LocalPlayerPed+0x70)` are sector-encoded `float+int16` pairs, not plain world-space floats |
+
+Calls via `GameAPI.money`, `.tp`, `.spawn_npc`, `.spawn` with zero RVAs log a notice and return `false`/`0` without crashing.
+
+## `"signatures"` Self-Hash Specification
+
+Mod zip manifests must include a `"signatures"` block. For the `"mod.json"` self-entry the SHA-256 is computed over the manifest bytes with the 64-character `"hash"` field value replaced by 64 `'0'` characters before hashing, then the zeros are replaced back with the resulting hex digest. See `docs/mods.md §5` for the full signing recipe and `src/modzip.c:verify_zip_signatures()` for the verifier implementation.

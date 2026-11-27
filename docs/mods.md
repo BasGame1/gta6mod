@@ -102,7 +102,7 @@ my_mod.zip
 └── custom/             # Unclassified custom files
 ```
 
-Example `mod.json`:
+Example `mod.json` (with required `"signatures"` block):
 
 ```json
 {
@@ -118,8 +118,59 @@ Example `mod.json`:
   "icon": "modassets/icon.png",
   "modassets": {
     "icon": "modassets/icon.png"
-  }
+  },
+  "signatures": [
+    { "name": "script/hello.script",      "size": 42,   "hash": "<sha256-hex>" },
+    { "name": "assets/readme_asset.txt",  "size": 18,   "hash": "<sha256-hex>" },
+    { "name": "mod.json",                 "size": 1374, "hash": "<sha256-hex>" }
+  ]
 }
+```
+
+### `"signatures"` Requirement
+
+Every `.zip` mod **must** include a `"signatures"` JSON array listing every file inside the zip. Without it the loader rejects the package before writing anything to disk.
+
+Each entry:
+```json
+{ "name": "<path-with-forward-slashes>", "size": <uncompressed-byte-count>, "hash": "<64-char-lower-hex-sha256>" }
+```
+
+Rules:
+1. **All entries** in the zip must appear in `"signatures"` and vice versa. Extra or missing files cause rejection.
+2. **`"mod.json"` self-hash**: The `"hash"` for `"mod.json"` is computed over the manifest bytes with the 64-character hash field replaced by 64 `'0'` characters. No other fields are modified.
+3. **`"size"`** is the uncompressed byte length.
+4. The comparison is case-insensitive; path separators are normalised to `/`.
+
+Use `gen/sign_zip.py` (or the Python snippet below) to sign a zip:
+
+```python
+import hashlib, json, zipfile
+
+ZERO = "0" * 64
+
+with zipfile.ZipFile("my_mod.zip", "r") as z:
+    files = {i.filename: z.read(i.filename) for i in z.infolist() if not i.is_dir()}
+
+sigs = []
+for name, data in sorted(files.items()):
+    if name == "mod.json":
+        continue
+    sigs.append({"name": name, "size": len(data), "hash": hashlib.sha256(data).hexdigest()})
+
+manifest = json.loads(files["mod.json"])
+manifest["signatures"] = sigs + [{"name": "mod.json", "size": 0, "hash": ZERO}]
+
+for _ in range(4):   # stabilize size digits
+    draft = json.dumps(manifest, indent=2).encode()
+    manifest["signatures"][-1]["size"] = len(draft)
+
+manifest_hash = hashlib.sha256(draft).hexdigest()
+files["mod.json"] = draft.replace(ZERO.encode(), manifest_hash.encode(), 1)
+
+with zipfile.ZipFile("my_mod_signed.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for name, data in files.items():
+        z.writestr(name, data)
 ```
 
 ## 6. Container Inspection Tool (`rpf_tool`)
