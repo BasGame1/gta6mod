@@ -5,8 +5,10 @@ CFLAGS      := -O2 -std=c11 -Wall -Wextra
 ifeq ($(OS),Windows_NT)
   WIN_CC    := gcc
   BIN       := patcher.exe
+  RPF_BIN   := rpf_tool.exe
 else
   BIN       := patcher
+  RPF_BIN   := rpf_tool
 endif
 
 GEN_DIR     := gen
@@ -21,7 +23,7 @@ DLL_SRCS    := src/dllmain.c src/hooker.c src/logger.c \
 
 .PHONY: all minhook clean
 
-all: minhook $(BIN) $(EX_ASI)
+all: minhook $(BIN) $(RPF_BIN) $(EX_ASI)
 
 minhook:
 	@if [ ! -d "minhook" ]; then git clone --depth 1 https://github.com/TsudaKageyu/minhook.git minhook; fi
@@ -41,5 +43,8 @@ $(BIN): bin.c src/logo.c $(EMB_HDR)
 $(EX_ASI): sdk/example/test.c sdk/game.h | $(GEN_DIR)
 	$(WIN_CC) $(CFLAGS) -Isdk sdk/example/test.c -o $(EX_ASI) -shared -static-libgcc
 
+$(RPF_BIN): tools/rpf_tool.c
+	$(HOST_CC) $(CFLAGS) tools/rpf_tool.c -o $(RPF_BIN)
+
 clean:
-	rm -rf $(GEN_DIR) $(BIN) patcher.exe
+	rm -f $(TPL_DLL) $(EMB_HDR) $(EX_ASI) $(BIN) $(RPF_BIN) patcher.exe rpf_tool.exe

@@ -11,4 +11,5 @@ gen/
 
 # Ignore output
 patcher
+rpf_tool
 src/embedded_dll.h
