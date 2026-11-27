@@ -451,6 +451,275 @@ static void check_modassets_links(const char *json, const char *pkg_dir, const c
     }
 }
 
+typedef struct {
+    char rel[MAX_PATH];
+    char norm[MAX_PATH];
+    uint8_t *data;
+    size_t len;
+    char sha256[65];
+} ZipMemEntry;
+
+typedef struct {
+    char name[MAX_PATH];
+    uint64_t size;
+    char hash[65];
+    bool matched;
+} SigEntry;
+
+static void sha256_hex(const uint8_t *data, size_t len, char out_hex[65]) {
+    static const uint32_t k[64] = {
+        0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+        0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+        0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+        0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+        0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+        0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+        0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+        0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+    };
+    uint32_t h[8] = {
+        0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,
+        0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u
+    };
+    size_t rem = len % 64;
+    size_t pad_len = (rem < 56) ? (56 - rem) : (120 - rem);
+    size_t total = len + pad_len + 8;
+    uint8_t block[64];
+    uint64_t bitlen = (uint64_t)len * 8ULL;
+
+    for (size_t off = 0; off < total; off += 64) {
+        for (size_t i = 0; i < 64; ++i) {
+            size_t pos = off + i;
+            if (pos < len) block[i] = data[pos];
+            else if (pos == len) block[i] = 0x80;
+            else if (pos >= total - 8) block[i] = (uint8_t)((bitlen >> ((total - 1 - pos) * 8)) & 0xFFu);
+            else block[i] = 0;
+        }
+        uint32_t w[64];
+        for (int i = 0; i < 16; ++i) {
+            w[i] = ((uint32_t)block[i * 4] << 24) | ((uint32_t)block[i * 4 + 1] << 16) |
+                   ((uint32_t)block[i * 4 + 2] << 8) | (uint32_t)block[i * 4 + 3];
+        }
+        for (int i = 16; i < 64; ++i) {
+            uint32_t s0 = ((w[i - 15] >> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >> 3);
+            uint32_t s1 = ((w[i - 2] >> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; ++i) {
+            uint32_t S1 = ((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7));
+            uint32_t ch = (e & f) ^ ((~e) & g);
+            uint32_t t1 = hh + S1 + ch + k[i] + w[i];
+            uint32_t S0 = ((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10));
+            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t t2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + t1;
+            d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+    for (int i = 0; i < 8; ++i) snprintf(out_hex + i * 8, 9, "%08x", h[i]);
+    out_hex[64] = '\0';
+}
+
+static void norm_fwd_slashes(const char *in, char *out, size_t cap) {
+    size_t i = 0;
+    while (in[i] && i + 1 < cap) {
+        out[i] = (in[i] == '\\') ? '/' : in[i];
+        i++;
+    }
+    out[i] = '\0';
+}
+
+static bool json_get_u64(const char *json, const char *key, uint64_t *out_val) {
+    const char *v = find_json_key(json, key);
+    if (!v || !isdigit((unsigned char)*v)) return false;
+    uint64_t val = 0;
+    while (isdigit((unsigned char)*v)) {
+        val = val * 10ULL + (uint64_t)(*v - '0');
+        v++;
+    }
+    *out_val = val;
+    return true;
+}
+
+static bool verify_zip_signatures(const char *json, size_t jsz, const char *manifest_norm,
+                                  const ZipMemEntry *items, size_t item_count, const char *mod_id) {
+    const char *sp = find_json_key(json, "signatures");
+    if (!sp || *sp != '[') {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "[Security] Rejected mod '%s': missing signatures array.", mod_id);
+        log_line_utf8(msg);
+        return false;
+    }
+
+    int depth = 0;
+    const char *arr_end = NULL;
+    for (const char *q = sp; *q; ++q) {
+        if (*q == '[') depth++;
+        else if (*q == ']' && --depth == 0) { arr_end = q; break; }
+    }
+    if (!arr_end) return false;
+
+    size_t sig_cap = item_count + 8;
+    SigEntry *sigs = (SigEntry *)calloc(sig_cap, sizeof(SigEntry));
+    if (!sigs) return false;
+    size_t sig_count = 0;
+
+    const char *cur = sp + 1;
+    while (cur < arr_end) {
+        while (cur < arr_end && *cur != '{') cur++;
+        if (cur >= arr_end) break;
+        int od = 0;
+        const char *oend = NULL;
+        for (const char *q = cur; q < arr_end; ++q) {
+            if (*q == '{') od++;
+            else if (*q == '}' && --od == 0) { oend = q; break; }
+        }
+        if (!oend) { free(sigs); return false; }
+
+        size_t olen = (size_t)(oend - cur + 1);
+        char *obj = (char *)malloc(olen + 1);
+        if (!obj) { free(sigs); return false; }
+        memcpy(obj, cur, olen);
+        obj[olen] = '\0';
+
+        if (sig_count < sig_cap) {
+            char raw_nm[MAX_PATH] = "";
+            uint64_t sz = 0;
+            char hs[65] = "";
+            bool ok = json_get_string(obj, "name", raw_nm, sizeof(raw_nm)) &&
+                      json_get_u64(obj, "size", &sz) &&
+                      json_get_string(obj, "hash", hs, sizeof(hs)) &&
+                      strlen(hs) == 64;
+            if (!ok) {
+                free(obj);
+                free(sigs);
+                return false;
+            }
+            norm_fwd_slashes(raw_nm, sigs[sig_count].name, sizeof(sigs[sig_count].name));
+            sigs[sig_count].size = sz;
+            memcpy(sigs[sig_count].hash, hs, 65);
+            sigs[sig_count].matched = false;
+
+            for (size_t k = 0; k < sig_count; ++k) {
+                if (_stricmp(sigs[k].name, sigs[sig_count].name) == 0) {
+                    free(obj);
+                    free(sigs);
+                    return false;
+                }
+            }
+            sig_count++;
+        }
+        free(obj);
+        cur = oend + 1;
+    }
+
+    if (sig_count != item_count) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "[Security] Rejected mod '%s': signature count (%zu) != zip entries (%zu).",
+                 mod_id, sig_count, item_count);
+        log_line_utf8(msg);
+        free(sigs);
+        return false;
+    }
+
+    for (size_t i = 0; i < item_count; ++i) {
+        size_t match_idx = sig_count;
+        for (size_t s = 0; s < sig_count; ++s) {
+            if (_stricmp(items[i].norm, sigs[s].name) == 0) { match_idx = s; break; }
+        }
+        if (match_idx == sig_count || sigs[match_idx].matched) {
+            char msg[320];
+            snprintf(msg, sizeof(msg), "[Security] Rejected mod '%s': unsigned zip entry '%s'.",
+                     mod_id, items[i].norm);
+            log_line_utf8(msg);
+            free(sigs);
+            return false;
+        }
+        sigs[match_idx].matched = true;
+
+        if ((uint64_t)items[i].len != sigs[match_idx].size) {
+            char msg[320];
+            snprintf(msg, sizeof(msg), "[Security] Rejected mod '%s': size mismatch for '%s'.",
+                     mod_id, items[i].norm);
+            log_line_utf8(msg);
+            free(sigs);
+            return false;
+        }
+
+        if (_stricmp(items[i].norm, manifest_norm) == 0) {
+            char *tmp = (char *)malloc(jsz + 1);
+            if (!tmp) { free(sigs); return false; }
+            memcpy(tmp, json, jsz);
+            tmp[jsz] = '\0';
+
+            bool zeroed = false;
+            const char *m_sp = find_json_key(tmp, "signatures");
+            if (m_sp) {
+                const char *mc = m_sp;
+                while (*mc && *mc != ']') {
+                    if (*mc == '{') {
+                        const char *ne = strchr(mc, '}');
+                        if (!ne) break;
+                        size_t clen = (size_t)(ne - mc + 1);
+                        char *cobj = (char *)malloc(clen + 1);
+                        if (cobj) {
+                            memcpy(cobj, mc, clen);
+                            cobj[clen] = '\0';
+                            char cnm[MAX_PATH] = "", nnorm[MAX_PATH] = "";
+                            if (json_get_string(cobj, "name", cnm, sizeof(cnm))) {
+                                norm_fwd_slashes(cnm, nnorm, sizeof(nnorm));
+                                if (_stricmp(nnorm, manifest_norm) == 0) {
+                                    const char *hv = find_json_key(cobj, "hash");
+                                    if (hv && *hv == '"' && strlen(hv + 1) >= 64) {
+                                        size_t rel_off = (size_t)((mc - tmp) + (hv + 1 - cobj));
+                                        memset(tmp + rel_off, '0', 64);
+                                        zeroed = true;
+                                    }
+                                }
+                            }
+                            free(cobj);
+                        }
+                        if (zeroed) break;
+                        mc = ne + 1;
+                    } else {
+                        mc++;
+                    }
+                }
+            }
+            char calc[65];
+            sha256_hex((const uint8_t *)tmp, jsz, calc);
+            free(tmp);
+            if (!zeroed || _stricmp(calc, sigs[match_idx].hash) != 0) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "[Security] Rejected mod '%s': invalid manifest self-signature.", mod_id);
+                log_line_utf8(msg);
+                free(sigs);
+                return false;
+            }
+        } else if (_stricmp(items[i].sha256, sigs[match_idx].hash) != 0) {
+            char msg[320];
+            snprintf(msg, sizeof(msg), "[Security] Rejected mod '%s': SHA-256 mismatch for '%s'.",
+                     mod_id, items[i].norm);
+            log_line_utf8(msg);
+            free(sigs);
+            return false;
+        }
+    }
+
+    free(sigs);
+    return true;
+}
+
+static void free_zip_entries(ZipMemEntry *items, size_t count) {
+    if (!items) return;
+    for (size_t i = 0; i < count; ++i) free(items[i].data);
+    free(items);
+}
+
 static void process_zip_package(const char *zip_path, const char *zip_filename) {
     FILE *fp = fopen(zip_path, "rb");
     if (!fp) return;
@@ -474,20 +743,12 @@ static void process_zip_package(const char *zip_path, const char *zip_filename) 
 
     uint16_t entries = rd16(zbuf + eocd + 10);
     uint32_t cd_off = rd32(zbuf + eocd + 16);
-    if ((long)cd_off >= fsz) { free(zbuf); return; }
+    if ((long)cd_off >= fsz || entries == 0) { free(zbuf); return; }
 
-    char stem[MAX_PATH];
-    snprintf(stem, sizeof(stem), "%s", zip_filename);
-    char *dot = strrchr(stem, '.');
-    if (dot) *dot = '\0';
-
-    char rel_cache[MAX_PATH * 2];
-    char pkg_dir[MAX_PATH * 4];
-    snprintf(rel_cache, sizeof(rel_cache), "mods\\_cache\\%s", stem);
-    mod_make_rel_path_a(pkg_dir, sizeof(pkg_dir), rel_cache);
-    mkdirs_a(pkg_dir);
-
-    char json_file[MAX_PATH * 5] = "";
+    ZipMemEntry *items = (ZipMemEntry *)calloc(entries, sizeof(ZipMemEntry));
+    if (!items) { free(zbuf); return; }
+    size_t item_count = 0;
+    size_t json_idx = (size_t)-1;
     char detected_prefix[128] = "";
 
     uint32_t ptr = cd_off;
@@ -511,47 +772,58 @@ static void process_zip_package(const char *zip_path, const char *zip_filename) 
         if (raw_name[0] && (raw_name[strlen(raw_name) - 1] == '/' || raw_name[strlen(raw_name) - 1] == '\\')) {
             continue;
         }
-        if (lfh_off + 30 > (uint32_t)fsz || rd32(zbuf + lfh_off) != 0x04034B50U) continue;
+        if (lfh_off + 30 > (uint32_t)fsz || rd32(zbuf + lfh_off) != 0x04034B50U) {
+            free_zip_entries(items, item_count); free(zbuf); return;
+        }
         uint16_t l_nlen = rd16(zbuf + lfh_off + 26);
         uint16_t l_xlen = rd16(zbuf + lfh_off + 28);
         uint32_t data_off = lfh_off + 30U + l_nlen + l_xlen;
-        if ((uint64_t)data_off + csize > (uint64_t)fsz) continue;
+        if ((uint64_t)data_off + csize > (uint64_t)fsz) {
+            free_zip_entries(items, item_count); free(zbuf); return;
+        }
 
         char rel[MAX_PATH];
-        if (!sanitize_zip_rel(raw_name, rel, sizeof(rel))) continue;
-
+        if (!sanitize_zip_rel(raw_name, rel, sizeof(rel))) {
+            free_zip_entries(items, item_count); free(zbuf); return;
+        }
         if (_strnicmp(rel, "ziproot\\", 8) == 0) {
             memmove(rel, rel + 8, strlen(rel + 8) + 1);
         }
         if (!rel[0]) continue;
 
-        uint8_t *payload = NULL;
-        size_t payload_len = 0;
-        bool need_free = false;
-        if (method == 0) {
-            payload = zbuf + data_off;
-            payload_len = csize;
-        } else if (method == 8) {
-            if (!inflate_raw(zbuf + data_off, csize, usize, &payload, &payload_len)) continue;
-            need_free = true;
-        } else {
-            continue;
+        char norm[MAX_PATH];
+        norm_fwd_slashes(rel, norm, sizeof(norm));
+        for (size_t k = 0; k < item_count; ++k) {
+            if (_stricmp(items[k].norm, norm) == 0) {
+                free_zip_entries(items, item_count); free(zbuf); return;
+            }
         }
 
-        char full[MAX_PATH * 5];
-        snprintf(full, sizeof(full), "%s\\%s", pkg_dir, rel);
-        char parent[MAX_PATH * 5];
-        snprintf(parent, sizeof(parent), "%s", full);
-        char *sl = strrchr(parent, '\\');
-        if (sl) { *sl = '\0'; mkdirs_a(parent); }
+        uint8_t *payload = NULL;
+        size_t payload_len = 0;
+        if (method == 0) {
+            payload_len = csize;
+            payload = (uint8_t *)malloc(payload_len ? payload_len : 1);
+            if (!payload) { free_zip_entries(items, item_count); free(zbuf); return; }
+            if (payload_len) memcpy(payload, zbuf + data_off, payload_len);
+        } else if (method == 8) {
+            if (!inflate_raw(zbuf + data_off, csize, usize, &payload, &payload_len)) {
+                free_zip_entries(items, item_count); free(zbuf); return;
+            }
+        } else {
+            free_zip_entries(items, item_count); free(zbuf); return;
+        }
 
-        FILE *out = fopen(full, "wb");
-        if (out) {
-            if (payload_len > 0) fwrite(payload, 1, payload_len, out);
-            fclose(out);
-            if (!strchr(rel, '\\') && ends_with_ci(rel, ".json") && !json_file[0]) {
-                snprintf(json_file, sizeof(json_file), "%s", full);
-            } else if (!json_file[0] && ends_with_ci(rel, ".json")) {
+        snprintf(items[item_count].rel, sizeof(items[item_count].rel), "%s", rel);
+        snprintf(items[item_count].norm, sizeof(items[item_count].norm), "%s", norm);
+        items[item_count].data = payload;
+        items[item_count].len = payload_len;
+        sha256_hex(payload, payload_len, items[item_count].sha256);
+
+        if (json_idx == (size_t)-1 && ends_with_ci(rel, ".json")) {
+            if (!strchr(rel, '\\')) {
+                json_idx = item_count;
+            } else {
                 char *first_sl = strchr(rel, '\\');
                 if (first_sl && !strchr(first_sl + 1, '\\') && _stricmp(first_sl + 1, "mod.json") == 0) {
                     size_t plen = (size_t)(first_sl - rel);
@@ -559,36 +831,62 @@ static void process_zip_package(const char *zip_path, const char *zip_filename) 
                         memcpy(detected_prefix, rel, plen);
                         detected_prefix[plen] = '\0';
                     }
-                    snprintf(json_file, sizeof(json_file), "%s", full);
+                    json_idx = item_count;
                 }
             }
         }
-        if (need_free) free(payload);
+        item_count++;
     }
     free(zbuf);
 
-    if (!json_file[0]) {
-        log_line_utf8("[ModZip] Skipping archive without manifest JSON.");
+    if (json_idx == (size_t)-1 || items[json_idx].len == 0 || items[json_idx].len > 262144U) {
+        log_line_utf8("[ModZip] Skipping archive without valid manifest JSON.");
+        free_zip_entries(items, item_count);
         return;
     }
 
-    FILE *jfp = fopen(json_file, "rb");
-    if (!jfp) return;
-    fseek(jfp, 0, SEEK_END);
-    long jsz = ftell(jfp);
-    fseek(jfp, 0, SEEK_SET);
-    if (jsz <= 0 || jsz > 262144L) { fclose(jfp); return; }
-    char *json = (char *)malloc((size_t)jsz + 1);
-    if (!json) { fclose(jfp); return; }
-    fread(json, 1, (size_t)jsz, jfp);
-    json[jsz] = '\0';
-    fclose(jfp);
+    char *json = (char *)malloc(items[json_idx].len + 1);
+    if (!json) { free_zip_entries(items, item_count); return; }
+    memcpy(json, items[json_idx].data, items[json_idx].len);
+    json[items[json_idx].len] = '\0';
+
+    char stem[MAX_PATH];
+    snprintf(stem, sizeof(stem), "%s", zip_filename);
+    char *dot = strrchr(stem, '.');
+    if (dot) *dot = '\0';
 
     char name[128] = "", id[MAX_PATH] = "", author[128] = "";
     json_get_string(json, "name", name, sizeof(name));
     json_get_string(json, "id", id, sizeof(id));
     json_get_string(json, "author", author, sizeof(author));
     if (!id[0]) snprintf(id, sizeof(id), "%s", stem);
+
+    if (!verify_zip_signatures(json, items[json_idx].len, items[json_idx].norm, items, item_count, id)) {
+        free(json);
+        free_zip_entries(items, item_count);
+        return;
+    }
+
+    char rel_cache[MAX_PATH * 2];
+    char pkg_dir[MAX_PATH * 4];
+    snprintf(rel_cache, sizeof(rel_cache), "mods\\_cache\\%s", stem);
+    mod_make_rel_path_a(pkg_dir, sizeof(pkg_dir), rel_cache);
+    mkdirs_a(pkg_dir);
+
+    for (size_t i = 0; i < item_count; ++i) {
+        char full[MAX_PATH * 5];
+        snprintf(full, sizeof(full), "%s\\%s", pkg_dir, items[i].rel);
+        char parent[MAX_PATH * 5];
+        snprintf(parent, sizeof(parent), "%s", full);
+        char *sl = strrchr(parent, '\\');
+        if (sl) { *sl = '\0'; mkdirs_a(parent); }
+        FILE *out = fopen(full, "wb");
+        if (out) {
+            if (items[i].len > 0) fwrite(items[i].data, 1, items[i].len, out);
+            fclose(out);
+        }
+    }
+    free_zip_entries(items, item_count);
 
     bool p_assets  = json_perm_flag(json, "load_assets", "assets");
     bool p_scripts = json_perm_flag(json, "load_scripts", "scripts") ||
@@ -604,7 +902,7 @@ static void process_zip_package(const char *zip_path, const char *zip_filename) 
 
     char info[512];
     snprintf(info, sizeof(info),
-             "[ModZip] Loaded '%s' (id=%s author=%s) perms[assets=%d scripts=%d code=%d]",
+             "[ModZip] Loaded '%s' (id=%s author=%s) perms[assets=%d scripts=%d code=%d] signatures=verified",
              name[0] ? name : stem, id, author[0] ? author : "unknown",
              p_assets ? 1 : 0, p_scripts ? 1 : 0, p_code ? 1 : 0);
     log_line_utf8(info);
