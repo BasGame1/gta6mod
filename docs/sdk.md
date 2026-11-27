@@ -2,6 +2,10 @@
 
 Mods are compiled against `sdk/game.h` (`MODLOADER_API_VERSION == 1`) with `-std=c11` into `.asi` / `.dll` binaries or packaged inside `ziproot/code/` or `mods/*.asi`.
 
+
+> [!WARNING]
+> This document about the sdk has been AI written under human supervision due to not having time to write it, could expect some errors
+
 ## Entry Point & Security Guard
 
 Define `#define SCRIPTS true` before including `game.h` only if the mod permits `script()` execution:
