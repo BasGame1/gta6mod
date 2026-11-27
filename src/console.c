@@ -26,6 +26,7 @@ static DWORD WINAPI debug_console_worker(LPVOID param) {
                 fflush(stdout);
             }
         } else {
+            if (feof(stdin)) break;
             Sleep(50);
         }
     }
