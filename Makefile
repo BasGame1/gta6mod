@@ -17,7 +17,7 @@ EMB_HDR     := $(GEN_DIR)/embedded_dll.h
 EX_ASI      := $(GEN_DIR)/example_mod.asi
 
 DLL_SRCS    := src/dllmain.c src/hooker.c src/logger.c \
-               src/events.c src/script_vm.c src/console.c src/logo.c \
+               src/events.c src/script_vm.c src/console.c src/logo.c src/modzip.c \
                minhook/src/buffer.c minhook/src/hook.c \
                minhook/src/trampoline.c minhook/src/hde/hde64.c
 
