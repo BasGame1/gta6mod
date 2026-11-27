@@ -229,22 +229,27 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
         qsort(entries, total_count, sizeof(ExpEntry), cmp_exp_entry);
     }
 
+    uint32_t fwd_count = count;
     uint32_t eat_count = (total_count > 0) ? (max_ord + 1) : 1;
-    uint32_t dir_size   = 40;
-    uint32_t eat_off    = dir_size;
-    uint32_t npt_off    = eat_off + eat_count * 4;
-    uint32_t ord_off    = npt_off + total_count * 4;
-    uint32_t str_off    = ord_off + total_count * 2;
+    uint32_t dir_size  = 40;
+    uint32_t eat_off   = dir_size;
+    uint32_t npt_off   = eat_off + eat_count * 4;
+    uint32_t ord_off   = npt_off + total_count * 4;
+    uint32_t str_off   = ord_off + total_count * 2;
 
-    uint32_t str_cursor = str_off + (uint32_t)strlen(dll_name) + 1;
+    char orig_dll_file[512];
+    snprintf(orig_dll_file, sizeof(orig_dll_file), "%s.dll", fwd_mod);
+
+    uint32_t str_cursor = str_off + (uint32_t)strlen(dll_name) + 1 + (uint32_t)strlen(orig_dll_file) + 1;
     for (uint32_t i = 0; i < total_count; ++i) {
         str_cursor += (uint32_t)strlen(entries[i].name) + 1;
-        if (!entries[i].is_local) {
-            str_cursor += (uint32_t)(strlen(fwd_mod) + 1 + strlen(entries[i].name) + 1);
-        }
     }
 
-    uint32_t raw_edata_size = str_cursor;
+    uint32_t exp_dir_end    = str_cursor;
+    uint32_t stub_off       = align_up(exp_dir_end, 16);
+    uint32_t ptrs_off       = align_up(stub_off + fwd_count * 8, 8);
+    uint32_t meta_off       = align_up(ptrs_off + fwd_count * 8, 8);
+    uint32_t raw_edata_size = meta_off + 24 + fwd_count * 4;
     uint32_t aligned_raw    = align_up(raw_edata_size, file_align);
     uint32_t aligned_virt   = align_up(raw_edata_size, sec_align);
     uint32_t total_file_sz  = new_rptr + aligned_raw;
@@ -254,34 +259,59 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
     memcpy(out_buf, gen_template_proxy_dll, tpl_size);
 
     uint8_t *edata = out_buf + new_rptr;
-    *(uint32_t *)(edata + 12) = new_vaddr + str_off; /* Name RVA */
-    *(uint32_t *)(edata + 16) = base;                /* Ordinal Base */
-    *(uint32_t *)(edata + 20) = eat_count;           /* AddressOfFunctions count */
-    *(uint32_t *)(edata + 24) = total_count;         /* AddressOfNames count */
-    *(uint32_t *)(edata + 28) = new_vaddr + eat_off; /* AddressOfFunctions RVA */
-    *(uint32_t *)(edata + 32) = new_vaddr + npt_off; /* AddressOfNames RVA */
-    *(uint32_t *)(edata + 36) = new_vaddr + ord_off; /* AddressOfNameOrdinals RVA */
+    *(uint32_t *)(edata + 12) = new_vaddr + str_off;
+    *(uint32_t *)(edata + 16) = base;
+    *(uint32_t *)(edata + 20) = eat_count;
+    *(uint32_t *)(edata + 24) = total_count;
+    *(uint32_t *)(edata + 28) = new_vaddr + eat_off;
+    *(uint32_t *)(edata + 32) = new_vaddr + npt_off;
+    *(uint32_t *)(edata + 36) = new_vaddr + ord_off;
 
     uint32_t cur = str_off;
     strcpy((char *)(edata + cur), dll_name);
     cur += (uint32_t)strlen(dll_name) + 1;
 
+    uint32_t orig_dll_rva = new_vaddr + cur;
+    strcpy((char *)(edata + cur), orig_dll_file);
+    cur += (uint32_t)strlen(orig_dll_file) + 1;
+
     uint32_t *eat = (uint32_t *)(edata + eat_off);
     uint32_t *npt = (uint32_t *)(edata + npt_off);
     uint16_t *eot = (uint16_t *)(edata + ord_off);
+    uint32_t *meta_names = (uint32_t *)(edata + meta_off + 24);
 
+    uint32_t fwd_idx = 0;
     for (uint32_t i = 0; i < total_count; ++i) {
-        npt[i] = new_vaddr + cur;
+        uint32_t name_rva = new_vaddr + cur;
+        npt[i] = name_rva;
         strcpy((char *)(edata + cur), entries[i].name);
         cur += (uint32_t)strlen(entries[i].name) + 1;
         eot[i] = entries[i].ord;
         if (entries[i].is_local) {
             eat[entries[i].ord] = entries[i].local_rva;
         } else {
-            eat[entries[i].ord] = new_vaddr + cur;
-            cur += (uint32_t)sprintf((char *)(edata + cur), "%s.%s", fwd_mod, entries[i].name) + 1;
+            uint32_t s_off = stub_off + fwd_idx * 8;
+            uint32_t p_off = ptrs_off + fwd_idx * 8;
+            uint32_t s_rva = new_vaddr + s_off;
+            uint32_t p_rva = new_vaddr + p_off;
+            int32_t disp = (int32_t)(p_rva - (s_rva + 6));
+            edata[s_off + 0] = 0xFF;
+            edata[s_off + 1] = 0x25;
+            memcpy(edata + s_off + 2, &disp, 4);
+            edata[s_off + 6] = 0x90;
+            edata[s_off + 7] = 0x90;
+            eat[entries[i].ord] = s_rva;
+            meta_names[fwd_idx] = name_rva;
+            fwd_idx++;
         }
     }
+
+    uint64_t pxfw_magic = 0x0000313057465850ULL;
+    memcpy(edata + meta_off + 0, &pxfw_magic, 8);
+    *(uint32_t *)(edata + meta_off + 8)  = fwd_idx;
+    *(uint32_t *)(edata + meta_off + 12) = orig_dll_rva;
+    *(uint32_t *)(edata + meta_off + 16) = new_vaddr + ptrs_off;
+    *(uint32_t *)(edata + meta_off + 20) = new_vaddr + meta_off + 24;
     free(entries);
 
     uint8_t *out_opt = out_buf + pe_off + 24;
@@ -297,11 +327,11 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
     *(uint32_t *)(new_sec + 12) = new_vaddr;
     *(uint32_t *)(new_sec + 16) = aligned_raw;
     *(uint32_t *)(new_sec + 20) = new_rptr;
-    *(uint32_t *)(new_sec + 36) = 0x40000040;
+    *(uint32_t *)(new_sec + 36) = 0xE0000060;
     *(uint16_t *)(out_buf + pe_off + 6) = num_secs + 1;
-    *(uint32_t *)(out_opt + 56)         = new_vaddr + aligned_virt; /* SizeOfImage */
-    *(uint32_t *)(out_opt + 112)        = new_vaddr;                /* Export Directory RVA */
-    *(uint32_t *)(out_opt + 116)        = raw_edata_size;           /* Export Directory Size */
+    *(uint32_t *)(out_opt + 56)         = new_vaddr + aligned_virt;
+    *(uint32_t *)(out_opt + 112)        = new_vaddr;
+    *(uint32_t *)(out_opt + 116)        = exp_dir_end;
 
     FILE *fp = fopen(out_path, "wb");
     if (!fp) { perror("[ERROR] fopen output dll"); free(out_buf); return -1; }
