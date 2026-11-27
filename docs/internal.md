@@ -5,13 +5,15 @@ This document describes the structure of the standalone `patcher` binary, the em
 ## Layout
 
     mods/
-    ├── Makefile              # Builds gen/template_proxy.dll -> gen/embedded_dll.h -> patcher + gen/example_mod.asi
+    ├── Makefile              # Builds gen/template_proxy.dll -> gen/embedded_dll.h -> patcher, rpf_tool, gen/example_mod.asi
     ├── bin.c                 # Self-contained CLI installer and PE export table (.edata) builder
     ├── stub.def              # Base export definition (ModLoader_InitStub, ModSDK_GetAPI)
+    ├── tools/
+    │   └── rpf_tool.c        # CLI inspector/header dumper for RDS5 (.ttpf) and RPF9 (.rpf) containers
     ├── src/
     │   ├── modloader.h       # Internal declarations and #define VERSION 1
     │   ├── logo.c            # ASCII banner printed by patcher and debug console
-    │   ├── dllmain.c         # DllMain, ModSDK_GetAPI, and GameAPI implementation
+    │   ├── dllmain.c         # DllMain, ModSDK_GetAPI, bounds-checked resolve_rva(), and GameAPI implementation
     │   ├── hooker.c          # AOB scanner, FUN_1411348f0 path redirector, load_order.txt & MinHook detours
     │   ├── logger.c          # Win32 UTF-16 file logger (modloader.log)
     │   ├── events.c          # Event watchdogs and code trigger loader (X_BOOT/X_LOADASSET/X_EVENT/X_LOADCODE)
@@ -19,7 +21,7 @@ This document describes the structure of the standalone `patcher` binary, the em
     │   └── console.c         # Live interactive Win32 debug console and title-bar telemetry HUD
     └── sdk/
         ├── game.h            # Portable flat C ABI (GameAPI, MODLOADER_API_VERSION, SCRIPTS guard)
-        ├── native.h          # Game native RVAs and AOB metadata
+        ├── native.h          # Game native RVAs (RVA_FN_SET_TIME_OF_DAY, RVA_FN_GET_PLAYER_POS, RVA_PTR_PLAYER_PED, etc.)
         └── example/test.c    # Example mod built to gen/example_mod.asi
 
 ## Core Components

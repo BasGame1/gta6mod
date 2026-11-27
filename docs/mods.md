@@ -66,7 +66,7 @@ MOD_EXPORT void __cdecl Mod_Entry(const GameAPI *api) {
 * **Hooking:** `hook(rva_or_addr, detour_fn, &original_fn)`, `destroy_fun(target_addr)`.
 * **Gameplay & Telemetry:** `day()`, `night()`, `money(delta)`, `tp(x, y, z)`, `spawn_npc(model, x, y, z)`, `spawn(item, x, y, z)`, `get_player_pos(&x, &y, &z)`, `get_fps()`, `log(msg)`, `debug(enable)`.
 
-*(Gameplay functions resolve RVAs from `sdk/native.h`; unconfirmed `0x00000000ULL` offsets safely log a notice and return `false` / `0` without crashing.)*
+*(Gameplay functions resolve RVAs from `sdk/native.h` with `GetModuleInformation().SizeOfImage` bounds validation: `day`/`night` target `RVA_FN_SET_TIME_OF_DAY` [`0x01AB9B20ULL`] and `get_player_pos` targets `RVA_FN_GET_PLAYER_POS` [`0x04F93C60ULL`]; unconfirmed `0x00000000ULL` mutators safely log a notice and return `false` / `0` without crashing.)*
 
 Build the included example (`sdk/example/test.c` -> `gen/example_mod.asi`) via:
 
@@ -85,3 +85,11 @@ Calling `debug(true)` opens an interactive Win32 console displaying `logo()`, `V
 * `script <path>` — Execute a `.script` command file
 * `pos` / `fps` — Print player coordinates / FPS
 * `logo` / `info` / `help` — Print banner, `VERSION`, or command list
+
+## 5. Container Inspection Tool (`rpf_tool`)
+
+Inspect `"RDS5"` (`.ttpf`) DirectStorage containers or `"RPF9"` (`.rpf`) archives from the command line:
+
+    ./rpf_tool inspect path/to/script.rpf
+    ./rpf_tool list path/to/peds_loose.ttpf 25
+    ./rpf_tool dump-header path/to/script.rpf header.bin
