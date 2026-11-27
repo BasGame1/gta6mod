@@ -415,6 +415,8 @@ static void load_code_in_dir(const char *dir, const char *mod_id) {
 }
 
 static void check_modassets_links(const char *json, const char *pkg_dir, const char *mod_id) {
+    char seen[16][MAX_PATH];
+    int seen_count = 0;
     const char *cur = json;
     while (cur && *cur) {
         const char *f1 = strstr(cur, "modassets/");
@@ -431,13 +433,20 @@ static void check_modassets_links(const char *json, const char *pkg_dir, const c
             q++;
         }
         link[n] = '\0';
-        char full[MAX_PATH * 6];
-        snprintf(full, sizeof(full), "%s\\%s", pkg_dir, link);
-        DWORD a = GetFileAttributesA(full);
-        char msg[MAX_PATH * 2 + 64];
-        snprintf(msg, sizeof(msg), "[ModZip:%s] modassets link %s (%s)",
-                 mod_id, link, (a != INVALID_FILE_ATTRIBUTES) ? "ok" : "missing");
-        log_line_utf8(msg);
+        bool dup = false;
+        for (int i = 0; i < seen_count; ++i) {
+            if (_stricmp(seen[i], link) == 0) { dup = true; break; }
+        }
+        if (!dup) {
+            if (seen_count < 16) snprintf(seen[seen_count++], MAX_PATH, "%s", link);
+            char full[MAX_PATH * 6];
+            snprintf(full, sizeof(full), "%s\\%s", pkg_dir, link);
+            DWORD a = GetFileAttributesA(full);
+            char msg[MAX_PATH * 2 + 64];
+            snprintf(msg, sizeof(msg), "[ModZip:%s] modassets link %s (%s)",
+                     mod_id, link, (a != INVALID_FILE_ATTRIBUTES) ? "ok" : "missing");
+            log_line_utf8(msg);
+        }
         cur = q;
     }
 }
