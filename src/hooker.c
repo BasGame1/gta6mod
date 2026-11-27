@@ -65,7 +65,9 @@ static bool try_redirect_w(LPWSTR outWidePath, const wchar_t *candidate) {
 }
 
 static void load_order_init(void) {
-    FILE *fp = fopen("mods\\load_order.txt", "r");
+    char lpath[MAX_PATH * 2];
+    mod_make_rel_path_a(lpath, sizeof(lpath), "mods\\load_order.txt");
+    FILE *fp = fopen(lpath, "r");
     if (!fp) return;
 
     char line[MAX_PATH];
@@ -83,10 +85,12 @@ static void load_order_init(void) {
         if (MultiByteToWideChar(CP_UTF8, 0, p, -1, wdir, MAX_PATH) <= 0) continue;
         normalize_slashes_w(wdir);
 
-        if (_wcsnicmp(wdir, L"mods\\", 5) == 0) {
-            wcsncpy(g_load_order[g_load_order_count], wdir, MAX_PATH - 1);
+        if (_wcsnicmp(wdir, L"mods\\", 5) == 0 || (wdir[0] && wdir[1] == L':')) {
+            mod_make_rel_path_w(g_load_order[g_load_order_count], MAX_PATH, wdir);
         } else {
-            _snwprintf(g_load_order[g_load_order_count], MAX_PATH, L"mods\\%ls", wdir);
+            wchar_t tmp[MAX_PATH];
+            _snwprintf(tmp, MAX_PATH, L"mods\\%ls", wdir);
+            mod_make_rel_path_w(g_load_order[g_load_order_count], MAX_PATH, tmp);
         }
         g_load_order[g_load_order_count][MAX_PATH - 1] = L'\0';
         g_load_order_count++;
@@ -164,8 +168,10 @@ static LPWSTR __fastcall Detour_ResolvePath(LPWSTR outWidePath, const char *inUt
     }
 
     if (!redirected) {
+        wchar_t tmp[MAX_PATH];
         wchar_t relMod[MAX_PATH];
-        _snwprintf(relMod, MAX_PATH, L"mods\\%ls", bname);
+        _snwprintf(tmp, MAX_PATH, L"mods\\%ls", bname);
+        mod_make_rel_path_w(relMod, MAX_PATH, tmp);
         try_redirect_w(outWidePath, relMod);
     }
 
@@ -173,22 +179,71 @@ static LPWSTR __fastcall Detour_ResolvePath(LPWSTR outWidePath, const char *inUt
     return ret;
 }
 
-static void *find_pattern(const uint8_t *pat, size_t len) {
+static void *scan_module_for_pattern(HMODULE mod, const uint8_t *pat, size_t len) {
     MODULEINFO mi;
-    if (!GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(NULL), &mi, sizeof(mi))) {
-        return NULL;
-    }
+    if (!mod || !GetModuleInformation(GetCurrentProcess(), mod, &mi, sizeof(mi))) return NULL;
     uint8_t *base = (uint8_t *)mi.lpBaseOfDll;
-    for (size_t i = 0; i + len <= (size_t)mi.SizeOfImage; ++i) {
-        if (memcmp(base + i, pat, len) == 0) return base + i;
+    uint8_t *end = base + mi.SizeOfImage;
+    uint8_t *cur = base;
+    MEMORY_BASIC_INFORMATION mbi;
+
+    while (cur < end && VirtualQuery(cur, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        uint8_t *seg_end = (uint8_t *)mbi.BaseAddress + mbi.RegionSize;
+        if (seg_end > end) seg_end = end;
+        bool executable = (mbi.State == MEM_COMMIT) &&
+                          !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+                          (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ |
+                                          PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY));
+        if (executable) {
+            uint8_t *p = (cur > (uint8_t *)mbi.BaseAddress) ? cur : (uint8_t *)mbi.BaseAddress;
+            size_t avail = (size_t)(seg_end - p);
+            for (size_t i = 0; i + len <= avail; ++i) {
+                if (memcmp(p + i, pat, len) == 0) return p + i;
+            }
+        }
+        if (seg_end <= cur) break;
+        cur = seg_end;
+    }
+    return NULL;
+}
+
+static void *find_pattern(const uint8_t *pat, size_t len) {
+    HMODULE mainMod = GetModuleHandleW(NULL);
+    HMODULE selfMod = mod_get_self_module();
+    void *hit = (mainMod != selfMod) ? scan_module_for_pattern(mainMod, pat, len) : NULL;
+    if (hit) {
+        mod_set_game_module(mainMod);
+        return hit;
+    }
+
+    HMODULE mods[512];
+    DWORD needed = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &needed)) return NULL;
+    DWORD count = needed / sizeof(HMODULE);
+    if (count > 512) count = 512;
+
+    for (DWORD pass = 0; pass < 2; ++pass) {
+        for (DWORD i = 0; i < count; ++i) {
+            if (!mods[i] || mods[i] == mainMod || mods[i] == selfMod) continue;
+            MODULEINFO mi;
+            if (!GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof(mi))) continue;
+            if (pass == 0 && mi.SizeOfImage < 0x1000000U) continue;
+            if (pass == 1 && mi.SizeOfImage >= 0x1000000U) continue;
+            hit = scan_module_for_pattern(mods[i], pat, len);
+            if (hit) {
+                mod_set_game_module(mods[i]);
+                return hit;
+            }
+        }
     }
     return NULL;
 }
 
 static void *resolve_target_ptr(uintptr_t rva_or_addr) {
     if (rva_or_addr == 0) return NULL;
+    HMODULE hGame = mod_get_game_module();
     MODULEINFO mi;
-    if (GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(NULL), &mi, sizeof(mi))) {
+    if (hGame && GetModuleInformation(GetCurrentProcess(), hGame, &mi, sizeof(mi))) {
         if (rva_or_addr < (uintptr_t)mi.SizeOfImage) {
             return (void *)((uintptr_t)mi.lpBaseOfDll + rva_or_addr);
         }
