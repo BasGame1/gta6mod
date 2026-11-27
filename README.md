@@ -12,10 +12,30 @@
   ![xbox](https://www.readmecodegen.com/api/social-icon?name=xbox&size=32)
   ![rockstargames](https://www.readmecodegen.com/api/social-icon?name=rockstargames&size=32)
 </h2>
-<h4 align="center">Mod Loader for GTA VI, for Windows and Linux
+<h4 align="center">Cross-platform ISO C11 DLL-Proxy Mod Loader, ZIP Mod Package Runtime, and Native SDK for GTA VI (Xbox Scarlett)
 </h4>
 
+### Features
+- **Standalone PE Proxy Patcher (`patcher`)**: Backs up any target DLL to `<name>_orig.dll`, builds executable `.edata` x64 jump stubs + `"PXFW01"` metadata (compatible with both Windows loader and VIctory), and preserves `ModSDK_GetAPI`.
+- **Virtual Asset Redirector (`mods/`)**: AOB-hooks `FUN_1411348f0` via MinHook with priority resolution (`load_assets()`, `mods/load_order.txt`, `mods/<file>`).
+- **`.zip` Mod Package Loader (`mods/*.zip`)**: Built-in PKZIP + RFC-1951 DEFLATE extractor with JSON manifests (`mod.json`), permission gating (`load_assets`, `load_scripts`, `load_code`), `modassets/` link checks, and structured folders (`modassets/`, `assets/`, `script/`, `code/`, `3d/`, `custom/`).
+- **C11 Native SDK (`sdk/game.h`, `sdk/native.h`)**: Flat C `GameAPI` ABI (`api_version == 1`), event watchdogs, sandboxed `.script` interpreter (`#define SCRIPTS true`), and interactive debug console.
+- **Container CLI (`rpf_tool`)**: Inspects `"RDS5"` (`.ttpf`) and `"RPF9"` (`.rpf`) archive headers.
+
+### Quick Start
+```bash
+# Build host tools (patcher, rpf_tool), proxy DLL (gen/template_proxy.dll), and gen/example_mod.asi
+make clean && make
+
+# Install onto a non-CRT game DLL (e.g., amd_fidelityfx_loader_xbox.dll)
+./patcher /path/to/game/amd_fidelityfx_loader_xbox.dll
+
+# Drop packaged .zip mods or .asi mods into /path/to/game/mods/
+cp gen/hello_world_mod.zip /path/to/game/mods/
+```
+
 ### Documentation
-- How it hooks to the game: [hooker](docs/hooker.md)
-- How it works: [internal](docs/internal.md)
-- How to create mods using it: [mods](docs/mods.md)
+- How it hooks into the game: [hooker](docs/hooker.md)
+- Internal architecture and components: [internal](docs/internal.md)
+- Installing, packaging `.zip` mods, and using the console: [mods](docs/mods.md)
+- C11 `GameAPI` & `sdk/native.h` reference: [sdk](docs/sdk.md)
