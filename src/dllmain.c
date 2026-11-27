@@ -3,13 +3,163 @@
 #include <psapi.h>
 #include <stdio.h>
 
+static HMODULE g_gameModule = NULL;
+static HMODULE g_selfModule = NULL;
+static HANDLE g_bootThread = NULL;
+static volatile bool g_unloading = false;
+static wchar_t g_gameRootW[MAX_PATH] = L"";
+static char g_gameRootA[MAX_PATH] = "";
+
+static bool dir_exists_w(const wchar_t *p) {
+    DWORD a = GetFileAttributesW(p);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static void set_game_root_w(const wchar_t *dir) {
+    size_t len = wcslen(dir);
+    if (len >= MAX_PATH - 2) return;
+    wcsncpy(g_gameRootW, dir, MAX_PATH - 2);
+    g_gameRootW[MAX_PATH - 2] = L'\0';
+    if (len > 0 && g_gameRootW[len - 1] != L'\\' && g_gameRootW[len - 1] != L'/') {
+        g_gameRootW[len++] = L'\\';
+        g_gameRootW[len] = L'\0';
+    }
+    WideCharToMultiByte(CP_UTF8, 0, g_gameRootW, -1, g_gameRootA, sizeof(g_gameRootA), NULL, NULL);
+}
+
+static void mod_init_paths(HMODULE self) {
+    if (dir_exists_w(L"mods")) {
+        g_gameRootW[0] = L'\0';
+        g_gameRootA[0] = '\0';
+        return;
+    }
+    if (dir_exists_w(L"G:\\mods")) {
+        set_game_root_w(L"G:\\");
+        return;
+    }
+    wchar_t envBuf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"VICTORY_GAME_DIR", envBuf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH - 16) {
+        wchar_t probe[MAX_PATH];
+        _snwprintf(probe, MAX_PATH, L"%ls\\mods", envBuf);
+        if (dir_exists_w(probe)) {
+            set_game_root_w(envBuf);
+            return;
+        }
+    }
+    if (self && GetModuleFileNameW(self, envBuf, MAX_PATH) > 0) {
+        wchar_t *sl = wcsrchr(envBuf, L'\\');
+        if (sl) {
+            *sl = L'\0';
+            wchar_t probe[MAX_PATH];
+            _snwprintf(probe, MAX_PATH, L"%ls\\mods", envBuf);
+            if (dir_exists_w(probe)) {
+                set_game_root_w(envBuf);
+                return;
+            }
+        }
+    }
+}
+
+HMODULE mod_get_game_module(void) {
+    return g_gameModule ? g_gameModule : GetModuleHandleW(NULL);
+}
+
+HMODULE mod_get_self_module(void) {
+    return g_selfModule;
+}
+
+void mod_set_game_module(HMODULE mod) {
+    g_gameModule = mod;
+}
+
+const wchar_t *mod_get_game_root(void) {
+    return g_gameRootW;
+}
+
+void mod_make_rel_path_w(wchar_t *out, size_t cap, const wchar_t *rel) {
+    if (!out || cap == 0) return;
+    if (g_gameRootW[0] && rel[0] && rel[1] != L':') {
+        _snwprintf(out, cap, L"%ls%ls", g_gameRootW, rel);
+    } else {
+        _snwprintf(out, cap, L"%ls", rel);
+    }
+    out[cap - 1] = L'\0';
+}
+
+void mod_make_rel_path_a(char *out, size_t cap, const char *rel) {
+    if (!out || cap == 0) return;
+    if (g_gameRootA[0] && rel[0] && rel[1] != ':') {
+        snprintf(out, cap, "%s%s", g_gameRootA, rel);
+    } else {
+        snprintf(out, cap, "%s", rel);
+    }
+    out[cap - 1] = '\0';
+}
+
+static void resolve_proxy_forwards(HINSTANCE hSelf) {
+    const uint8_t *base = (const uint8_t *)hSelf;
+    if (!base || *(const uint16_t *)base != 0x5A4D) return;
+    uint32_t pe_off = *(const uint32_t *)(base + 0x3C);
+    if (*(const uint32_t *)(base + pe_off) != 0x00004550u) return;
+    uint16_t num_secs = *(const uint16_t *)(base + pe_off + 6);
+    uint16_t opt_size = *(const uint16_t *)(base + pe_off + 20);
+    const uint8_t *sec_ptr = base + pe_off + 24 + opt_size;
+    const uint64_t magic = 0x0000313057465850ULL;
+    const uint8_t *hdr = NULL;
+
+    for (uint16_t i = 0; i < num_secs && !hdr; ++i) {
+        const uint8_t *s = sec_ptr + i * 40;
+        uint32_t va = *(const uint32_t *)(s + 12);
+        uint32_t vsz = *(const uint32_t *)(s + 8);
+        for (uint32_t off = 0; off + 24 <= vsz; off += 8) {
+            if (*(const uint64_t *)(base + va + off) == magic) {
+                hdr = base + va + off;
+                break;
+            }
+        }
+    }
+    if (!hdr) return;
+
+    uint32_t count = *(const uint32_t *)(hdr + 8);
+    uint32_t dll_rva = *(const uint32_t *)(hdr + 12);
+    uint32_t ptrs_rva = *(const uint32_t *)(hdr + 16);
+    uint32_t names_rva = *(const uint32_t *)(hdr + 20);
+    if (count == 0) return;
+
+    const char *orig_name = (const char *)(base + dll_rva);
+    HMODULE hOrig = GetModuleHandleA(orig_name);
+    if (!hOrig) hOrig = LoadLibraryA(orig_name);
+    if (!hOrig) {
+        char alt[MAX_PATH * 2];
+        mod_make_rel_path_a(alt, sizeof(alt), orig_name);
+        hOrig = LoadLibraryA(alt);
+    }
+    if (!hOrig) {
+        char gpath[MAX_PATH * 2];
+        snprintf(gpath, sizeof(gpath), "G:\\%s", orig_name);
+        hOrig = LoadLibraryA(gpath);
+    }
+    if (!hOrig) return;
+
+    uint64_t *ptrs = (uint64_t *)(uintptr_t)(base + ptrs_rva);
+    const uint32_t *name_rvas = (const uint32_t *)(base + names_rva);
+    DWORD old_prot = 0;
+    VirtualProtect(ptrs, (SIZE_T)count * sizeof(uint64_t), PAGE_READWRITE, &old_prot);
+    for (uint32_t i = 0; i < count; ++i) {
+        const char *fn_name = (const char *)(base + name_rvas[i]);
+        ptrs[i] = (uint64_t)(uintptr_t)GetProcAddress(hOrig, fn_name);
+    }
+    VirtualProtect(ptrs, (SIZE_T)count * sizeof(uint64_t), old_prot, &old_prot);
+}
+
 static void *resolve_rva(uintptr_t rva) {
     if (rva == 0) return NULL;
-    HMODULE hMain = GetModuleHandleW(NULL);
+    HMODULE hGame = mod_get_game_module();
     MODULEINFO mi;
-    if (!hMain || !GetModuleInformation(GetCurrentProcess(), hMain, &mi, sizeof(mi))) return NULL;
+    if (!hGame || !GetModuleInformation(GetCurrentProcess(), hGame, &mi, sizeof(mi))) return NULL;
     if (rva >= mi.SizeOfImage) return NULL;
-    return (void *)((uintptr_t)hMain + rva);
+    return (void *)((uintptr_t)hGame + rva);
 }
 
 static bool api_load_assets(const char *asset_path) {
@@ -209,21 +359,31 @@ __declspec(dllexport) const GameAPI * __cdecl ModSDK_GetAPI(void) {
 static DWORD WINAPI boot_mods_worker(LPVOID param) {
     (void)param;
     Sleep(150);
+    if (g_unloading) return 0;
+    modzip_boot_packages();
+    if (g_unloading) return 0;
     code_notify_boot_dir();
     events_fire(EVT_START_GAME, 0, "boot");
     return 0;
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
-    (void)lpvReserved;
     if (fdwReason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hinstDLL);
+        g_selfModule = hinstDLL;
+        mod_init_paths(hinstDLL);
+        resolve_proxy_forwards(hinstDLL);
         log_init();
         log_line(L"[Init] ModLoader attached.");
         hook_install();
-        HANDLE hBoot = CreateThread(NULL, 0, boot_mods_worker, NULL, 0, NULL);
-        if (hBoot) CloseHandle(hBoot);
+        g_bootThread = CreateThread(NULL, 0, boot_mods_worker, NULL, 0, NULL);
     } else if (fdwReason == DLL_PROCESS_DETACH) {
+        g_unloading = true;
+        if (!lpvReserved && g_bootThread) {
+            WaitForSingleObject(g_bootThread, 1000);
+            CloseHandle(g_bootThread);
+            g_bootThread = NULL;
+        }
         debug_set_enabled(false);
         hook_remove();
         log_close();

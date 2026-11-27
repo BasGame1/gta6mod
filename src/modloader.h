@@ -17,6 +17,13 @@ void logo(void);
 #ifdef _WIN32
 extern GameAPI g_exposed_api;
 
+HMODULE mod_get_game_module(void);
+HMODULE mod_get_self_module(void);
+void mod_set_game_module(HMODULE mod);
+const wchar_t *mod_get_game_root(void);
+void mod_make_rel_path_w(wchar_t *out, size_t cap, const wchar_t *rel);
+void mod_make_rel_path_a(char *out, size_t cap, const char *rel);
+
 void log_init(void);
 void log_line(const wchar_t *msg);
 void log_line_utf8(const char *msg);
@@ -37,6 +44,7 @@ bool code_load(const char *code_path, ExecTrigger trigger, const char *filter_ar
 void code_notify_asset(const wchar_t *resolved_path);
 void code_notify_event(GameEventType type, const char *detail);
 void code_notify_boot_dir(void);
+void modzip_boot_packages(void);
 
 bool vm_exec_command(const char *line);
 bool vm_run_script_file(const char *script_path, bool allowed);
