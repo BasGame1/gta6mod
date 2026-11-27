@@ -83,10 +83,46 @@ Calling `debug(true)` opens an interactive Win32 console displaying `logo()`, `V
 * `load_assets <path>` — Register dynamic asset override
 * `death` — Trigger `EVT_DEATH` watchdogs
 * `script <path>` — Execute a `.script` command file
+* `echo <text>` — Print a message to the console and `modloader.log`
 * `pos` / `fps` — Print player coordinates / FPS
 * `logo` / `info` / `help` — Print banner, `VERSION`, or command list
 
-## 5. Container Inspection Tool (`rpf_tool`)
+## 5. `.zip` Mod Package Format (`mods/*.zip`)
+
+Place packaged `.zip` mods directly inside `mods/` (unpacked into `mods/_cache/<mod>/`):
+
+```
+my_mod.zip
+├── mod.json            # Mod manifest: name, id, author, permissions, modassets links
+├── modassets/          # Icon and metadata files referenced by mod.json
+├── assets/             # Game asset replacements (requires permissions.load_assets)
+├── script/             # .script files executed in console (requires permissions.load_scripts)
+├── code/               # Compiled .asi/.dll plugins (requires permissions.load_code)
+├── 3d/                 # 3D mesh/model asset overrides (requires permissions.load_assets)
+└── custom/             # Unclassified custom files
+```
+
+Example `mod.json`:
+
+```json
+{
+  "name": "Hello World Test Mod",
+  "id": "hello_world_mod",
+  "author": "gtaloader",
+  "version": "1.0.0",
+  "permissions": {
+    "load_assets": true,
+    "load_scripts": true,
+    "load_code": true
+  },
+  "icon": "modassets/icon.png",
+  "modassets": {
+    "icon": "modassets/icon.png"
+  }
+}
+```
+
+## 6. Container Inspection Tool (`rpf_tool`)
 
 Inspect `"RDS5"` (`.ttpf`) DirectStorage containers or `"RPF9"` (`.rpf`) archives from the command line:
 
