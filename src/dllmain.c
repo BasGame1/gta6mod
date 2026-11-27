@@ -1,11 +1,15 @@
 #include "modloader.h"
 #include "native.h"
+#include <psapi.h>
 #include <stdio.h>
 
 static void *resolve_rva(uintptr_t rva) {
     if (rva == 0) return NULL;
     HMODULE hMain = GetModuleHandleW(NULL);
-    return hMain ? (void *)((uintptr_t)hMain + rva) : NULL;
+    MODULEINFO mi;
+    if (!hMain || !GetModuleInformation(GetCurrentProcess(), hMain, &mi, sizeof(mi))) return NULL;
+    if (rva >= mi.SizeOfImage) return NULL;
+    return (void *)((uintptr_t)hMain + rva);
 }
 
 static bool api_load_assets(const char *asset_path) {
@@ -132,6 +136,16 @@ static void api_get_player_pos(float *out_x, float *out_y, float *out_z) {
     if (out_x) *out_x = 0.0f;
     if (out_y) *out_y = 0.0f;
     if (out_z) *out_z = 0.0f;
+    void *fn_addr = resolve_rva(RVA_FN_GET_PLAYER_POS);
+    if (fn_addr) {
+        _Alignas(16) float vec4[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        typedef void (__fastcall *GetPosFn)(float *);
+        ((GetPosFn)fn_addr)(vec4);
+        if (out_x) *out_x = vec4[0];
+        if (out_y) *out_y = vec4[1];
+        if (out_z) *out_z = vec4[2];
+        return;
+    }
     float *coords = (float *)resolve_rva(RVA_PTR_PLAYER_COORDS);
     if (coords) {
         if (out_x) *out_x = coords[0];
