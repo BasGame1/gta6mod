@@ -11,7 +11,7 @@ Instead of using an external process injector, the mod loader disguises itself a
 
 1. **Backup:** The original DLL is renamed to `<name>_orig.dll` (e.g., `amd_fidelityfx_loader_xbox_orig.dll`).
 2. **Replacement:** Our compiled proxy DLL takes the original filename (`amd_fidelityfx_loader_xbox.dll`).
-3. **Export Forwarding (`.edata`) & SDK Export:** When the Windows/GDK loader maps `game_scarlett_master.exe` into memory, it loads our proxy DLL and resolves all imported functions through a custom `.edata` export section. Every original export entry is a forwarder string (`ExportName -> <name>_orig.ExportName`), while the local `ModSDK_GetAPI` export is preserved so `.asi`/`.dll` mods can also query `GameAPI` dynamically regardless of which DLL was patched.
+3. **Export Forwarding (`.edata` Stubs) & SDK Export:** When the loader maps `game_scarlett_master.exe` into memory, our `.edata` export directory maps every original symbol to an executable x64 indirect jump stub (`FF 25 <disp32>`, stored outside `ExportDir.Size`) resolved dynamically at `DLL_PROCESS_ATTACH` from `<name>_orig.dll`, alongside the local `ModSDK_GetAPI` export so `.asi`/`.dll` mods can query `GameAPI` regardless of which DLL or runner (`victory`) was used.
 
 ## Target Path Resolver
 
@@ -21,9 +21,9 @@ Static analysis of `game_scarlett_master.exe` revealed that `"RDS5"` (`0x3553445
 LPWSTR __fastcall FUN_1411348f0(LPWSTR outWidePath, const char *inUtf8Path);
 ```
 
-## Bypassing ASLR via AOB Scanning
+## Bypassing ASLR via Multi-Module AOB Scanning
 
-Because ASLR shifts the base address of `game_scarlett_master.exe` on every launch, `hook_install()` queries the live base address and image size via `GetModuleInformation()` and scans for the 20-byte machine code prologue of `FUN_1411348f0`:
+Because ASLR shifts base addresses and compatibility runners (such as VIctory) map `game_scarlett_master.exe` as an in-process module rather than the process EXE, `hook_install()` checks `GetModuleHandleW(NULL)` first and then enumerates loaded modules via `EnumProcessModules()` + `VirtualQuery()` to locate the 20-byte machine code prologue of `FUN_1411348f0` and cache the resolved game module handle:
 
     56 57 48 81 EC 38 01 00 00 48 8D 7C 24 30 48 89 CE 48 89 F9
 
