@@ -162,13 +162,17 @@ void code_notify_event(GameEventType type, const char *detail) {
 }
 
 void code_notify_boot_dir(void) {
+    char pattern[MAX_PATH + 32];
+    mod_make_rel_path_a(pattern, sizeof(pattern), "mods\\*.asi");
     WIN32_FIND_DATAA fd;
-    HANDLE hFind = FindFirstFileA("mods\\*.asi", &fd);
+    HANDLE hFind = FindFirstFileA(pattern, &fd);
     if (hFind == INVALID_HANDLE_VALUE) return;
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            char full[MAX_PATH + 16];
-            snprintf(full, sizeof(full), "mods\\%s", fd.cFileName);
+            char rel[MAX_PATH + 16];
+            char full[MAX_PATH + 32];
+            snprintf(rel, sizeof(rel), "mods\\%s", fd.cFileName);
+            mod_make_rel_path_a(full, sizeof(full), rel);
             code_load(full, X_BOOT, NULL);
         }
     } while (FindNextFileA(hFind, &fd));

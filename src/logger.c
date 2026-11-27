@@ -5,8 +5,10 @@ static HANDLE g_log = INVALID_HANDLE_VALUE;
 
 void log_init(void) {
     if (g_log != INVALID_HANDLE_VALUE) return;
+    wchar_t path[MAX_PATH];
+    mod_make_rel_path_w(path, MAX_PATH, L"modloader.log");
     g_log = CreateFileW(
-        L"modloader.log",
+        path,
         FILE_APPEND_DATA,
         FILE_SHARE_READ,
         NULL,
