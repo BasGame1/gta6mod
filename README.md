@@ -12,7 +12,7 @@
   ![xbox](https://www.readmecodegen.com/api/social-icon?name=xbox&size=32)
   ![rockstargames](https://www.readmecodegen.com/api/social-icon?name=rockstargames&size=32)
 </h2>
-<h4 align="center">MDK (Mods Development Kit) — Cross-platform ISO C11 DLL-Proxy Mod Loader, ZIP Mod Package Runtime, GTA-style Mod Menu, and Native SDK for GTA VI (Xbox Scarlett)
+<h4 align="center">A MDK (Mods Development Kit) for GTA VI with mod menu, mod loader and multilanguage support
 </h4>
 
 ### Features
