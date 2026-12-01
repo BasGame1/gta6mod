@@ -17,9 +17,11 @@ This document describes the structure of the standalone `patcher` binary, the em
     │   ├── hooker.c          # AOB scanner, FUN_1411348f0 path redirector, load_order.txt & MinHook detours
     │   ├── logger.c          # Win32 UTF-16 file logger (modloader.log)
     │   ├── events.c          # Event watchdogs and code trigger loader (X_BOOT/X_LOADASSET/X_EVENT/X_LOADCODE)
-    │   ├── modzip.c          # ISO C11 ZIP/DEFLATE mod package extractor, JSON permission parser, and folder router
+    │   ├── modzip.c          # ISO C11 ZIP/DEFLATE mod package extractor, SHA-256 verifier, and folder router
     │   ├── script_vm.c       # Sandboxed .script command interpreter
-    │   └── console.c         # Live interactive Win32 debug console and title-bar telemetry HUD
+    │   ├── console.c         # Live interactive Win32 debug console and title-bar telemetry HUD
+    │   ├── menu.c            # GTA V-style MDK Mod Menu (dynamic user32/gdi32 + console fallback)
+    │   └── texmap.c          # O(log N) MDKT texture index reader and runtime override mapper
     └── sdk/
         ├── game.h            # Portable flat C ABI (GameAPI, MODLOADER_API_VERSION, SCRIPTS guard)
         ├── native.h          # Game native RVAs (RVA_FN_SET_TIME_OF_DAY, RVA_FN_GET_PLAYER_POS, RVA_PTR_PLAYER_PED, etc.)

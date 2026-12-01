@@ -79,6 +79,8 @@ Press **`F4`** or **`Insert`** to toggle the GTA V-style **MDK Mod Menu** overla
 Calling `debug(true)` opens an interactive Win32 console displaying `logo()`, `VERSION`, and a live FPS/position title-bar HUD. Supported commands:
 
 * `menu` — Toggle MDK Mod Menu
+* `tex_find <name|0xhash>` — O(log N) texture container lookup in `mods/texture_map.idx`
+* `tex_map <name|0xhash> <path>` — Map/override a texture to a replacement file
 * `day` / `night` — Set time of day
 * `money <delta>` — Adjust player cash
 * `tp <x> <y> <z>` — Teleport player
@@ -176,10 +178,18 @@ with zipfile.ZipFile("my_mod_signed.zip", "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(name, data)
 ```
 
-## 6. Container Inspection Tool (`rpf_tool`)
+## 6. Container Inspection & Texture Map (`rpf_tool` & `mods/texture_map.idx`)
 
 Inspect `"RDS5"` (`.ttpf`) DirectStorage containers or `"RPF9"` (`.rpf`) archives from the command line:
 
     ./rpf_tool inspect path/to/script.rpf
     ./rpf_tool list path/to/peds_loose.ttpf 25
     ./rpf_tool dump-header path/to/script.rpf header.bin
+
+Build an O(log N) binary texture index (`texture_map.idx`) across all `data/ttdb/**/*.ttpf` (`ETPF`) databases so mods and devs can look up or override any texture without scanning 350k+ entries:
+
+    ./rpf_tool tex-index /path/to/game gen/texture_map.idx
+    ./rpf_tool tex-find gen/texture_map.idx 0x62DBE4EA
+    cp gen/texture_map.idx /path/to/game/mods/
+
+Map overrides declaratively in `mods/textures/map.txt` (`<name_or_0xhash>=<replacement_path>`), or at runtime via `tex_map` in the debug console.
