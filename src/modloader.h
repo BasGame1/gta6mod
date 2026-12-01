@@ -51,6 +51,10 @@ bool vm_run_script_file(const char *script_path, bool allowed);
 
 void debug_set_enabled(bool enable);
 void debug_update_telemetry_title(void);
+
+void menu_init(void);
+void menu_shutdown(void);
+void menu_toggle(void);
 #endif
 
 #endif
