@@ -1,7 +1,7 @@
 <h1 align="center">
   <br>
   <a>
-  <img src="https://github.com/BasGame1/leonida-mirror/blob/main/leonida.png" alt="Leonida" width="500">
+  <img src="assets/logo.svg" alt="Leonida" width="500">
 </a>
 </h1>
 <h2 align="center"> <br>
@@ -16,6 +16,15 @@
 </h4>
 
 ### Features
+- **Multiples languages support**: The mods code can be packed in `.exe`, `.dll`, `.asi` and `.jar` with these languages:
+  * Java/Kotlin
+  * **C (recommended)**
+  * C++/C# 
+  * Assembly (why you would?, idk but you can)
+  * Rust
+> [!IMPORTANT]
+> These are the languages thought for compatibility, but any other that can import the header file and work with it will work too. In case you do that and it works please report it to be added to the list
+
 - **Standalone PE Proxy Patcher (`patcher`)**: Backs up any target DLL to `<name>_orig.dll`, builds executable `.edata` x64 jump stubs + `"PXFW01"` metadata (compatible with both Windows loader and VIctory), and preserves `ModSDK_GetAPI`.
 - **Virtual Asset Redirector (`mods/`)**: AOB-hooks `FUN_1411348f0` via MinHook with priority resolution (`load_assets()`, `mods/load_order.txt`, `mods/<file>`).
 - **`.zip` Mod Package Loader (`mods/*.zip`)**: Built-in PKZIP + RFC-1951 DEFLATE extractor with SHA-256 `"signatures"` verification (`mod.json`), permission gating (`load_assets`, `load_scripts`, `load_code`), `modassets/` link checks, and structured folders (`modassets/`, `assets/`, `script/`, `code/`, `3d/`, `custom/`).
