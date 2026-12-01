@@ -41,11 +41,13 @@ bool events_destroy_handle(uint64_t handle);
 void events_fire(GameEventType type, int64_t value, const char *detail);
 
 bool code_load(const char *code_path, ExecTrigger trigger, const char *filter_arg);
+bool code_is_supported_ext(const char *path);
 void code_notify_asset(const wchar_t *resolved_path);
 void code_notify_event(GameEventType type, const char *detail);
 void code_notify_boot_dir(void);
 void modzip_boot_packages(void);
 
+bool vm_is_script_ext(const char *path);
 bool vm_exec_command(const char *line);
 bool vm_run_script_file(const char *script_path, bool allowed);
 

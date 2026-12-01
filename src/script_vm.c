@@ -3,6 +3,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool vm_is_script_ext(const char *path) {
+    if (!path) return false;
+    const char *dot = strrchr(path, '.');
+    if (!dot) return false;
+    static const char *const exts[] = {".script", ".scripts", ".gtavi", ".gtascript"};
+    for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); ++i) {
+        if (_stricmp(dot, exts[i]) == 0) return true;
+    }
+    return false;
+}
+
 bool vm_exec_command(const char *line) {
     char cmd[64] = {0};
     char arg1[256] = {0};
