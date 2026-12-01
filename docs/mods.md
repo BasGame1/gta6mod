@@ -72,10 +72,13 @@ Build the included example (`sdk/example/test.c` -> `gen/example_mod.asi`) via:
 
     make
 
-## 4. Live Debug Console
+## 4. GTA-Style Mod Menu & Live Debug Console
+
+Press **`F4`** or **`Insert`** to toggle the GTA V-style **MDK Mod Menu** overlay (`Up`/`Down` or `Numpad 8/2` to navigate, `Enter`/`Numpad 5` to select, `Backspace`/`Numpad 0` to go back). On headless/HLE hosts without `user32.dll`/`gdi32.dll`, type `menu` in the debug console.
 
 Calling `debug(true)` opens an interactive Win32 console displaying `logo()`, `VERSION`, and a live FPS/position title-bar HUD. Supported commands:
 
+* `menu` — Toggle MDK Mod Menu
 * `day` / `night` — Set time of day
 * `money <delta>` — Adjust player cash
 * `tp <x> <y> <z>` — Teleport player

@@ -12,14 +12,15 @@
   ![xbox](https://www.readmecodegen.com/api/social-icon?name=xbox&size=32)
   ![rockstargames](https://www.readmecodegen.com/api/social-icon?name=rockstargames&size=32)
 </h2>
-<h4 align="center">Cross-platform ISO C11 DLL-Proxy Mod Loader, ZIP Mod Package Runtime, and Native SDK for GTA VI (Xbox Scarlett)
+<h4 align="center">MDK (Mods Development Kit) — Cross-platform ISO C11 DLL-Proxy Mod Loader, ZIP Mod Package Runtime, GTA-style Mod Menu, and Native SDK for GTA VI (Xbox Scarlett)
 </h4>
 
 ### Features
 - **Standalone PE Proxy Patcher (`patcher`)**: Backs up any target DLL to `<name>_orig.dll`, builds executable `.edata` x64 jump stubs + `"PXFW01"` metadata (compatible with both Windows loader and VIctory), and preserves `ModSDK_GetAPI`.
 - **Virtual Asset Redirector (`mods/`)**: AOB-hooks `FUN_1411348f0` via MinHook with priority resolution (`load_assets()`, `mods/load_order.txt`, `mods/<file>`).
-- **`.zip` Mod Package Loader (`mods/*.zip`)**: Built-in PKZIP + RFC-1951 DEFLATE extractor with JSON manifests (`mod.json`), permission gating (`load_assets`, `load_scripts`, `load_code`), `modassets/` link checks, and structured folders (`modassets/`, `assets/`, `script/`, `code/`, `3d/`, `custom/`).
-- **C11 Native SDK (`sdk/game.h`, `sdk/native.h`)**: Flat C `GameAPI` ABI (`api_version == 1`), event watchdogs, sandboxed `.script` interpreter (`#define SCRIPTS true`), and interactive debug console.
+- **`.zip` Mod Package Loader (`mods/*.zip`)**: Built-in PKZIP + RFC-1951 DEFLATE extractor with SHA-256 `"signatures"` verification (`mod.json`), permission gating (`load_assets`, `load_scripts`, `load_code`), `modassets/` link checks, and structured folders (`modassets/`, `assets/`, `script/`, `code/`, `3d/`, `custom/`).
+- **GTA V-style Mod Menu (`F4` / `Insert` / `menu`)**: Topmost Win32 overlay (`user32`/`gdi32` resolved dynamically so VIctory HLE stays crash-free) with console fallback.
+- **C11 Native MDK SDK (`sdk/game.h`, `sdk/native.h`)**: Flat C `GameAPI` ABI (`api_version == 1`), event watchdogs, sandboxed `.script` interpreter (`#define SCRIPTS true`), and interactive debug console.
 - **Container CLI (`rpf_tool`)**: Inspects `"RDS5"` (`.ttpf`) and `"RPF9"` (`.rpf`) archive headers.
 
 ### Quick Start
