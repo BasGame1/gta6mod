@@ -72,11 +72,58 @@ static void code_notify_loaded(const char *code_path) {
     }
 }
 
+static bool launch_external_mod(const char *cmd_line, const char *label) {
+    char root_a[MAX_PATH] = {0};
+    mod_make_rel_path_a(root_a, sizeof(root_a), "");
+    SetEnvironmentVariableA("MDK_GAME_ROOT", root_a);
+    SetEnvironmentVariableA("MDK_API_VERSION", "1");
+
+    STARTUPINFOA si = {0};
+    PROCESS_INFORMATION pi = {0};
+    si.cb = sizeof(si);
+    char mutable_cmd[MAX_PATH * 2];
+    snprintf(mutable_cmd, sizeof(mutable_cmd), "%s", cmd_line);
+    if (!CreateProcessA(NULL, mutable_cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        log_line_utf8("[Code] Failed to launch external mod process.");
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    log_line_utf8(label);
+    return true;
+}
+
+bool code_is_supported_ext(const char *path) {
+    if (!path) return false;
+    const char *dot = strrchr(path, '.');
+    if (!dot) return false;
+    static const char *const exts[] = {".asi", ".dll", ".jar", ".exe"};
+    for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); ++i) {
+        if (_stricmp(dot, exts[i]) == 0) return true;
+    }
+    return false;
+}
+
 static bool exec_code_now(const char *code_path) {
     if (!code_path || code_path[0] == '\0') return false;
-    const char *dot = strrchr(code_path, '.');
-    if (dot && _stricmp(dot, ".script") == 0) {
+    if (vm_is_script_ext(code_path)) {
         bool ok = vm_run_script_file(code_path, true);
+        if (ok) code_notify_loaded(code_path);
+        return ok;
+    }
+
+    const char *dot = strrchr(code_path, '.');
+    if (dot && _stricmp(dot, ".jar") == 0) {
+        char cmd[MAX_PATH * 2];
+        snprintf(cmd, sizeof(cmd), "java -jar \"%s\"", code_path);
+        bool ok = launch_external_mod(cmd, "[Code] Launched JVM (.jar) mod.");
+        if (ok) code_notify_loaded(code_path);
+        return ok;
+    }
+    if (dot && _stricmp(dot, ".exe") == 0) {
+        char cmd[MAX_PATH * 2];
+        snprintf(cmd, sizeof(cmd), "\"%s\"", code_path);
+        bool ok = launch_external_mod(cmd, "[Code] Launched external (.exe) mod.");
         if (ok) code_notify_loaded(code_path);
         return ok;
     }
@@ -162,21 +209,24 @@ void code_notify_event(GameEventType type, const char *detail) {
 }
 
 void code_notify_boot_dir(void) {
-    char pattern[MAX_PATH + 32];
-    mod_make_rel_path_a(pattern, sizeof(pattern), "mods\\*.asi");
-    WIN32_FIND_DATAA fd;
-    HANDLE hFind = FindFirstFileA(pattern, &fd);
-    if (hFind == INVALID_HANDLE_VALUE) return;
-    do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            char rel[MAX_PATH + 16];
-            char full[MAX_PATH + 32];
-            snprintf(rel, sizeof(rel), "mods\\%s", fd.cFileName);
-            mod_make_rel_path_a(full, sizeof(full), rel);
-            code_load(full, X_BOOT, NULL);
-        }
-    } while (FindNextFileA(hFind, &fd));
-    FindClose(hFind);
+    static const char *const globs[] = {"mods\\*.asi", "mods\\*.dll", "mods\\*.jar"};
+    for (size_t g = 0; g < sizeof(globs) / sizeof(globs[0]); ++g) {
+        char pattern[MAX_PATH + 32];
+        mod_make_rel_path_a(pattern, sizeof(pattern), globs[g]);
+        WIN32_FIND_DATAA fd;
+        HANDLE hFind = FindFirstFileA(pattern, &fd);
+        if (hFind == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                char rel[MAX_PATH + 16];
+                char full[MAX_PATH + 32];
+                snprintf(rel, sizeof(rel), "mods\\%s", fd.cFileName);
+                mod_make_rel_path_a(full, sizeof(full), rel);
+                code_load(full, X_BOOT, NULL);
+            }
+        } while (FindNextFileA(hFind, &fd));
+        FindClose(hFind);
+    }
 }
 
 uint64_t events_register_simple(GameEventType type, ModCallbackFn cb, void *user_data) {

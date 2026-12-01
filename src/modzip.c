@@ -379,7 +379,7 @@ static void run_scripts_in_dir(const char *dir, const char *mod_id) {
         snprintf(full, sizeof(full), "%s\\%s", dir, fd.cFileName);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             run_scripts_in_dir(full, mod_id);
-        } else if (ends_with_ci(fd.cFileName, ".script")) {
+        } else if (vm_is_script_ext(fd.cFileName)) {
             char msg[MAX_PATH * 2 + 64];
             snprintf(msg, sizeof(msg), "[ModZip:%s] Executing script in console: %s", mod_id, fd.cFileName);
             log_line_utf8(msg);
@@ -404,9 +404,9 @@ static void load_code_in_dir(const char *dir, const char *mod_id) {
         snprintf(full, sizeof(full), "%s\\%s", dir, fd.cFileName);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             load_code_in_dir(full, mod_id);
-        } else if (ends_with_ci(fd.cFileName, ".asi") || ends_with_ci(fd.cFileName, ".dll")) {
+        } else if (code_is_supported_ext(fd.cFileName)) {
             char msg[MAX_PATH * 2 + 64];
-            snprintf(msg, sizeof(msg), "[ModZip:%s] Loading native code: %s", mod_id, fd.cFileName);
+            snprintf(msg, sizeof(msg), "[ModZip:%s] Loading mod code: %s", mod_id, fd.cFileName);
             log_line_utf8(msg);
             code_load(full, X_BOOT, NULL);
         }
