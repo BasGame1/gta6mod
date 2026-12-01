@@ -49,11 +49,26 @@ bool vm_exec_command(const char *line) {
         fflush(stdout);
         g_exposed_api.log(p);
         return true;
+    } else if (strcmp(cmd, "tex_find") == 0 && sscanf(line, "%*s %255s", arg1) == 1) {
+        char found[MAX_PATH] = {0};
+        uint32_t entry = 0;
+        if (texmap_find(arg1, found, sizeof(found), &entry)) {
+            printf("[TexMap] %s -> %s (entry=%u)\n", arg1, found, entry);
+        } else {
+            printf("[TexMap] Not found: %s\n", arg1);
+        }
+        return true;
+    } else if (strcmp(cmd, "tex_map") == 0) {
+        char arg2[256] = {0};
+        if (sscanf(line, "%*s %255s %255s", arg1, arg2) == 2) {
+            return texmap_override(arg1, arg2);
+        }
+        return false;
     } else if (strcmp(cmd, "menu") == 0) {
         menu_toggle();
         return true;
     } else if (strcmp(cmd, "help") == 0) {
-        printf("Commands: menu | day | night | money <delta> | tp <x> <y> <z> | "
+        printf("Commands: menu | tex_find <name|0xhash> | tex_map <name|0xhash> <path> | day | night | money <delta> | tp <x> <y> <z> | "
                "spawn_npc <id> <x> <y> <z> | spawn <id> <x> <y> <z> | "
                "load_assets <path> | death | script <path> | echo <text> | pos | fps | logo | info\n");
         return true;

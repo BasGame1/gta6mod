@@ -31,6 +31,7 @@ enum {
     ACT_SPAWN_VEH,
     ACT_CONSOLE,
     ACT_RELOAD_ZIPS,
+    ACT_TEX_STATS,
     ACT_INFO
 };
 
@@ -65,6 +66,7 @@ static const MenuItem g_spawner_items[] = {
 static const MenuItem g_tools_items[] = {
     {"Toggle Debug Console", "CON", -1, ACT_CONSOLE},
     {"Reload Zip Mods",      "ZIP", -1, ACT_RELOAD_ZIPS},
+    {"Texture Map Stats",    "TEX", -1, ACT_TEX_STATS},
     {"Print MDK Info",       "INF", -1, ACT_INFO},
     {"Back",                 "<",   MENU_MAIN, ACT_NONE}
 };
@@ -227,6 +229,13 @@ static void exec_menu_action(int action_id) {
         modzip_boot_packages();
         set_status("Reloaded mods/*.zip");
         break;
+    case ACT_TEX_STATS: {
+        uint32_t idx_cnt = 0, ov_cnt = 0;
+        texmap_stats(&idx_cnt, &ov_cnt);
+        snprintf(g_status, sizeof(g_status), "TexMap: %u idx, %u ovr", idx_cnt, ov_cnt);
+        g_exposed_api.log(g_status);
+        break;
+    }
     case ACT_INFO:
         vm_exec_command("info");
         set_status("Printed MDK info");
