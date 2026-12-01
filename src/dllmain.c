@@ -360,6 +360,8 @@ static DWORD WINAPI boot_mods_worker(LPVOID param) {
     (void)param;
     Sleep(10);
     if (g_unloading) return 0;
+    texmap_init();
+    if (g_unloading) return 0;
     modzip_boot_packages();
     if (g_unloading) return 0;
     code_notify_boot_dir();

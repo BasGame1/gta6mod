@@ -55,6 +55,12 @@ void debug_update_telemetry_title(void);
 void menu_init(void);
 void menu_shutdown(void);
 void menu_toggle(void);
+
+uint32_t texmap_joaat(const char *s);
+void texmap_init(void);
+bool texmap_find(const char *name_or_hash, char *out_path, size_t cap, uint32_t *out_entry);
+bool texmap_override(const char *name_or_hash, const char *replacement_path);
+void texmap_stats(uint32_t *out_indexed, uint32_t *out_overrides);
 #endif
 
 #endif
