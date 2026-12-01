@@ -949,7 +949,12 @@ void modzip_boot_packages(void) {
     mod_make_rel_path_a(pat, sizeof(pat), "mods\\*.zip");
     WIN32_FIND_DATAA fd;
     HANDLE hFind = FindFirstFileA(pat, &fd);
-    if (hFind == INVALID_HANDLE_VALUE) return;
+    if (hFind == INVALID_HANDLE_VALUE) {
+        char msg[MAX_PATH + 128];
+        snprintf(msg, sizeof(msg), "[ModZip] No zip packages found at %s (err=%lu)", pat, (unsigned long)GetLastError());
+        log_line_utf8(msg);
+        return;
+    }
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
             char rel[MAX_PATH + 16];

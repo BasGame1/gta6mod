@@ -30,23 +30,10 @@ static void set_game_root_w(const wchar_t *dir) {
 static void mod_init_paths(HMODULE self) {
     if (dir_exists_w(L"mods")) {
         g_gameRootW[0] = L'\0';
-        g_gameRootA[0] = '\0';
-        return;
-    }
-    if (dir_exists_w(L"G:\\mods")) {
-        set_game_root_w(L"G:\\");
+        g_gameRootA[0] = L'\0';
         return;
     }
     wchar_t envBuf[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(L"VICTORY_GAME_DIR", envBuf, MAX_PATH);
-    if (n > 0 && n < MAX_PATH - 16) {
-        wchar_t probe[MAX_PATH];
-        _snwprintf(probe, MAX_PATH, L"%ls\\mods", envBuf);
-        if (dir_exists_w(probe)) {
-            set_game_root_w(envBuf);
-            return;
-        }
-    }
     if (self && GetModuleFileNameW(self, envBuf, MAX_PATH) > 0) {
         wchar_t *sl = wcsrchr(envBuf, L'\\');
         if (sl) {
@@ -58,6 +45,19 @@ static void mod_init_paths(HMODULE self) {
                 return;
             }
         }
+    }
+    DWORD n = GetEnvironmentVariableW(L"VICTORY_GAME_DIR", envBuf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH - 16) {
+        wchar_t probe[MAX_PATH];
+        _snwprintf(probe, MAX_PATH, L"%ls\\mods", envBuf);
+        if (dir_exists_w(probe)) {
+            set_game_root_w(envBuf);
+            return;
+        }
+    }
+    if (dir_exists_w(L"G:\\mods")) {
+        set_game_root_w(L"G:\\");
+        return;
     }
 }
 
@@ -358,7 +358,7 @@ __declspec(dllexport) const GameAPI * __cdecl ModSDK_GetAPI(void) {
 
 static DWORD WINAPI boot_mods_worker(LPVOID param) {
     (void)param;
-    Sleep(150);
+    Sleep(10);
     if (g_unloading) return 0;
     modzip_boot_packages();
     if (g_unloading) return 0;
@@ -374,8 +374,9 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         mod_init_paths(hinstDLL);
         resolve_proxy_forwards(hinstDLL);
         log_init();
-        log_line(L"[Init] ModLoader attached.");
+        log_line(L"[Init] MDK (Mods Development Kit) attached.");
         hook_install();
+        menu_init();
         g_bootThread = CreateThread(NULL, 0, boot_mods_worker, NULL, 0, NULL);
     } else if (fdwReason == DLL_PROCESS_DETACH) {
         g_unloading = true;
@@ -384,6 +385,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
             CloseHandle(g_bootThread);
             g_bootThread = NULL;
         }
+        menu_shutdown();
         debug_set_enabled(false);
         hook_remove();
         log_close();
