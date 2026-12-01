@@ -343,7 +343,7 @@ static int write_patched_proxy_dll(const char *out_path, const char *dll_name, c
 
 int main(int argc, char **argv) {
     logo();
-    printf("GTALoader Patcher v%d\n", VERSION);
+    printf("MDK (Mods Development Kit) Patcher v%d\n", VERSION);
 
     if (argc < 2) {
         fprintf(stderr, "Usage: %s <path/to/target.dll>\n", argv[0]);

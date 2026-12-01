@@ -39,7 +39,7 @@ void debug_update_telemetry_title(void) {
     g_exposed_api.get_player_pos(&x, &y, &z);
     char title[256];
     snprintf(title, sizeof(title),
-             "Scarlett Debug HUD | FPS: %.1f | Pos: (%.2f, %.2f, %.2f)",
+             "MDK Debug HUD | FPS: %.1f | Pos: (%.2f, %.2f, %.2f)",
              g_exposed_api.get_fps(), x, y, z);
     SetConsoleTitleA(title);
 }
@@ -53,8 +53,8 @@ void debug_set_enabled(bool enable) {
             freopen("CONOUT$", "w", stderr);
         }
         logo();
-        printf("=== Debug Console v%d ===\n", VERSION);
-        printf("Type 'help' for commands (day, night, money, tp, spawn_npc, spawn, script, echo, pos, fps, logo, info)\n");
+        printf("=== MDK (Mods Development Kit) Console v%d ===\n", VERSION);
+        printf("Type 'help' for commands (menu, day, night, money, tp, spawn_npc, spawn, script, echo, pos, fps, logo, info)\n");
         fflush(stdout);
         g_consoleThread = CreateThread(NULL, 0, debug_console_worker, NULL, 0, NULL);
     } else if (!enable && g_debugActive) {
