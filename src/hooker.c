@@ -302,3 +302,87 @@ void hook_remove(void) {
     }
     g_targetAddr = NULL;
 }
+
+typedef struct {
+    void *m_pReturn;
+    uint32_t m_nArgCount;
+    uint32_t _pad0;
+    void *m_pArgs;
+    uint32_t m_nDataCount;
+    uint32_t _pad1;
+    uint64_t _space[16];
+} ScrNativeCtx;
+
+uint32_t hook_dump_natives(const char *out_path) {
+    HMODULE hGame = mod_get_game_module();
+    if (!hGame) return 0;
+    const uint8_t *base = (const uint8_t *)hGame;
+    if (*(const uint16_t *)base != 0x5A4D) return 0;
+    uint32_t pe = *(const uint32_t *)(base + 0x3C);
+    if (*(const uint32_t *)(base + pe) != 0x00004550u) return 0;
+    uint16_t nsec = *(const uint16_t *)(base + pe + 6);
+    uint16_t optsz = *(const uint16_t *)(base + pe + 20);
+    const uint8_t *sec = base + pe + 24 + optsz;
+
+    const uint8_t *text_ptr = NULL;
+    uint32_t text_va = 0, text_sz = 0;
+    for (uint16_t i = 0; i < nsec; i++) {
+        const uint8_t *s = sec + i * 40;
+        if (memcmp(s, ".text", 5) == 0) {
+            text_va = *(const uint32_t *)(s + 12);
+            text_sz = *(const uint32_t *)(s + 16);
+            text_ptr = base + text_va;
+            break;
+        }
+    }
+    if (!text_ptr || text_sz < 256) return 0;
+
+    char resolved[MAX_PATH * 2];
+    if (!out_path || !out_path[0]) {
+        mod_make_rel_path_a(resolved, sizeof(resolved), "mods\\natives_dump.txt");
+        out_path = resolved;
+    }
+    FILE *fp = fopen(out_path, "w");
+    if (!fp) return 0;
+
+    uint32_t count = 0;
+    for (uint32_t i = 7; i + 128 < text_sz; i++) {
+        if (text_ptr[i] == 0x83 && text_ptr[i + 1] == 0x79 && text_ptr[i + 2] == 0x10 && text_ptr[i + 3] == 0x00) {
+            uint32_t fn = i;
+            while (fn > 0 && i - fn < 64 && text_ptr[fn - 1] != 0xCC) fn--;
+            uint64_t nhash = 0;
+            for (uint32_t j = i + 4; j < i + 256 && j + 10 < text_sz; j++) {
+                if (text_ptr[j] == 0x48 && text_ptr[j + 1] == 0xB9) {
+                    memcpy(&nhash, text_ptr + j + 2, 8);
+                    break;
+                }
+            }
+            if (nhash != 0) {
+                fprintf(fp, "0x%08X=0x%016llX\n", text_va + fn, (unsigned long long)nhash);
+                count++;
+            }
+            i += 4;
+        }
+    }
+    fclose(fp);
+
+    char msg[MAX_PATH * 2 + 64];
+    snprintf(msg, sizeof(msg), "[SUCCESS] Dumped %u native wrappers -> %s", count, out_path);
+    log_line_utf8(msg);
+    return count;
+}
+
+bool hook_call_native(uintptr_t rva, uint64_t a0, uint64_t a1, uint64_t *out_ret) {
+    void *fn = resolve_target_ptr(rva);
+    if (!fn) return false;
+    uint64_t ret[4] = {0};
+    uint64_t args[4] = {a0, a1, 0, 0};
+    ScrNativeCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.m_pReturn = ret;
+    ctx.m_nArgCount = 2;
+    ctx.m_pArgs = args;
+    ((void (__fastcall *)(ScrNativeCtx *))fn)(&ctx);
+    if (out_ret) *out_ret = ret[0];
+    return true;
+}

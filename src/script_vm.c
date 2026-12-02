@@ -88,8 +88,23 @@ bool vm_exec_command(const char *line) {
     } else if (strcmp(cmd, "menu") == 0) {
         menu_toggle();
         return true;
+    } else if (strcmp(cmd, "native_dump") == 0) {
+        const char *outp = (sscanf(line, "%*s %255s", arg1) == 1) ? arg1 : NULL;
+        uint32_t n = hook_dump_natives(outp);
+        printf("[NativeDump] Dumped %u native wrappers.\n", n);
+        return n > 0;
+    } else if (strcmp(cmd, "native_call") == 0) {
+        unsigned long long rva = 0, a0 = 0, a1 = 0;
+        int parsed = sscanf(line, "%*s %llx %llx %llx", &rva, &a0, &a1);
+        if (parsed >= 1) {
+            uint64_t ret = 0;
+            bool ok = hook_call_native((uintptr_t)rva, (uint64_t)a0, (uint64_t)a1, &ret);
+            printf("[NativeCall] rva=0x%llX ok=%d ret=0x%llX\n", rva, ok ? 1 : 0, (unsigned long long)ret);
+            return ok;
+        }
+        return false;
     } else if (strcmp(cmd, "help") == 0) {
-        printf("Commands: menu | stat_set <name|0xhash> <val> | stat_add <name|0xhash> <delta> | tex_find <name|0xhash> | tex_map <name|0xhash> <path> | day | night | money <delta> | tp <x> <y> <z> | "
+        printf("Commands: menu | native_dump [path] | native_call <0xRVA> [a0] [a1] | stat_set <name|0xhash> <val> | stat_add <name|0xhash> <delta> | tex_find <name|0xhash> | tex_map <name|0xhash> <path> | day | night | money <delta> | tp <x> <y> <z> | "
                "spawn_npc <id> <x> <y> <z> | spawn <id> <x> <y> <z> | "
                "load_assets <path> | death | script <path> | echo <text> | pos | fps | logo | info\n");
         return true;

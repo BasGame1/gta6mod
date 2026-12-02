@@ -34,6 +34,8 @@ void hook_remove(void);
 bool hook_register_asset(const char *asset_path);
 bool hook_add_detour(uintptr_t rva_or_addr, void *detour_fn, void **original_fn);
 bool hook_remove_detour(void *target_addr);
+uint32_t hook_dump_natives(const char *out_path);
+bool hook_call_native(uintptr_t rva, uint64_t a0, uint64_t a1, uint64_t *out_ret);
 
 uint64_t events_register_simple(GameEventType type, ModCallbackFn cb, void *user_data);
 uint64_t events_register_action(GameEventType type, ActionCallbackFn cb, void *user_data);
