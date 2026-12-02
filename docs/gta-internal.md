@@ -14,7 +14,7 @@ Observed reverse-engineering findings from `game_scarlett_master.exe`, `RPF9` ar
   - `.ttpf` headers store 32-bit/64-bit hashes + descriptors only; plaintext texture names are resolved from `.dr` drawable/material metadata inside `RPF9` archives.
 
 ## 2. Character & Clothing System (RAGE9)
-- **Modular Ped Slots**: Characters are not a single baked mesh with clothes layered on top. Each slot (`head`, `eyes`, `hair`, `shirt`, `jacket`, `pants`, `shoes`) is an independent `.dr` drawable swapped per component.
+- **Modular Ped Slots**: Characters are not a single baked mesh with clothes layered on top. Each slot (`head`, `eyes`, `hair`, `shirt`, `jacket`, `pants`, `shoes`) is an independent `.dr` drawable swapped per component. Playable protagonist wardrobe assets in `packs.rpf` use **`_fr1_`** (Lucia, e.g. `bodysuitsport_fr1_000_regular_ws00_full`, `ankletsprison_fr1_000_large_ws00_full`, `eyes_fr1_000`) and **`_mr1_`** (Jason) without `"lucia"`/`"jason"` in the filename (`cs_lucia_*` / `cs_jason_*` are cutscene variants).
 - **Clip Prevention (`_cull_XX`)**: Overlapping garments use cull variants (e.g. `cs_lucia_tshirtcrop_fr1_000_regular_cc_un_short_cull_00`) and per-region masks so hidden body/under-layer triangles are culled.
 - **Cutscene Proxies (`legacypedcs` / `legacyheadcs`)**: Low-poly fallback meshes (`~123 KB`, e.g. `cs_lucia_legacypedcs_fr1_000_fullbody_ws00_full`), distinct from full LOD0 modular assets (`~1.0–1.2 MB`, e.g. `cs_lucia_head_fr1_lat_000_y_full`, `cs_lucia_jacketbiker_fr1_000_regular_c_hl_long_full`).
 - **Hair**: Strand-based hair grooms (`~1,984` bytes in `.dr` metadata, e.g. `cs_jason_hairflow_*`).
