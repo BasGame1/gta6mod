@@ -361,7 +361,9 @@ static void register_dir_files_recursive(const char *dir) {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             register_dir_files_recursive(full);
         } else {
-            hook_register_asset(full);
+            if (!texmap_resolve_gtavi_asset(full, fd.cFileName)) {
+                hook_register_asset(full);
+            }
         }
     } while (FindNextFileA(hFind, &fd));
     FindClose(hFind);
