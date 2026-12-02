@@ -1,3 +1,6 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <ctype.h>
 #include <dirent.h>
 #include <stdint.h>
@@ -531,6 +534,221 @@ static int cmd_models_extract(const char *game_dir, const char *pattern, const c
     return run_gta6x(args);
 }
 
+static const char *resolve_game_dir(const char *explicit_dir) {
+    if (explicit_dir && explicit_dir[0]) return explicit_dir;
+    const char *env = getenv("GTA6_ROOT");
+    if (env && env[0]) return env;
+    FILE *probe = fopen("data/ttdb/peds/peds_loose.ttpf", "rb");
+    if (probe) { fclose(probe); return "."; }
+    probe = fopen("/home/basgame1/Downloads/GTA6.Xbox.v1.0.2.1-CYBERLEEK/data/ttdb/peds/peds_loose.ttpf", "rb");
+    if (probe) { fclose(probe); return "/home/basgame1/Downloads/GTA6.Xbox.v1.0.2.1-CYBERLEEK"; }
+    return ".";
+}
+
+static int run_py_inline(const char *py_code, const char *a1, const char *a2, const char *a3, const char *a4) {
+    char cmd[4096];
+    const char *p1 = a1 ? a1 : "";
+    const char *p2 = a2 ? a2 : "";
+    const char *p3 = a3 ? a3 : "";
+    const char *p4 = a4 ? a4 : "";
+#ifdef _WIN32
+    snprintf(cmd, sizeof(cmd), "python - \"%s\" \"%s\" \"%s\" \"%s\"", p1, p2, p3, p4);
+    FILE *p = _popen(cmd, "w");
+    if (!p) return 1;
+    fputs(py_code, p);
+    return _pclose(p);
+#else
+    snprintf(cmd, sizeof(cmd), "python3 - \"%s\" \"%s\" \"%s\" \"%s\"", p1, p2, p3, p4);
+    FILE *p = popen(cmd, "w");
+    if (!p) return 1;
+    fputs(py_code, p);
+    int rc = pclose(p);
+    return (rc == -1) ? 1 : (rc >> 8);
+#endif
+}
+
+static int cmd_flag_grep(const char *pattern, const char *where_path) {
+    const char *w = (where_path && where_path[0]) ? where_path : ".";
+    const char *py =
+        "import os,re,sqlite3,sys\n"
+        "pat=re.compile(sys.argv[1],re.I); root=sys.argv[2]; hits=0\n"
+        "def scan_file(p):\n"
+        " global hits\n"
+        " try:\n"
+        "  with open(p,'r',errors='ignore') as f:\n"
+        "   for i,l in enumerate(f,1):\n"
+        "    if pat.search(l):\n"
+        "     print(f'{p}:{i}: {l.strip()[:160]}'); hits+=1\n"
+        "     if hits>=200: return\n"
+        " except Exception: pass\n"
+        "if os.path.isfile(root): scan_file(root)\n"
+        "else:\n"
+        " for dp,dn,fn in os.walk(root):\n"
+        "  dn[:]=[d for d in dn if d not in ('.git','minhook','SixNG','gta6-explorer')]\n"
+        "  for n in fn:\n"
+        "   p=os.path.join(dp,n)\n"
+        "   if n.endswith('.sqlite'):\n"
+        "    try:\n"
+        "     c=sqlite3.connect(p)\n"
+        "     for tbl, in c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\"):\n"
+        "      for row in c.execute(f'SELECT * FROM \"{tbl}\" LIMIT 200000'):\n"
+        "       s=' | '.join(str(x) for x in row if x is not None)\n"
+        "       if pat.search(s):\n"
+        "        print(f'{p}[{tbl}]: {s[:160]}'); hits+=1\n"
+        "        if hits>=200: break\n"
+        "    except Exception: pass\n"
+        "   elif n.endswith(('.txt','.json','.jsonl','.meta','.xml','.cfg','.h','.c','.txtignore')):\n"
+        "    scan_file(p)\n"
+        "   if hits>=200: break\n"
+        "  if hits>=200: break\n"
+        "print(f'Total grep matches: {hits}')\n"
+        "sys.exit(0 if hits>0 else 1)\n";
+    return run_py_inline(py, pattern, w, "", "");
+}
+
+static int cmd_flag_model_extract(const char *game_dir, const char *pattern, const char *fmt, const char *out_dir) {
+    const char *f = (fmt && fmt[0]) ? fmt : "3d";
+    const char *o = (out_dir && out_dir[0]) ? out_dir : "gen/extracted";
+    char args[3584];
+    if (strcmp(f, "3d") == 0) {
+        snprintf(args, sizeof(args),
+                 "--root \"%s\" models extract --name \"%s\" --textures --out \"%s\"",
+                 game_dir, pattern, o);
+    } else if (strcmp(f, "png") == 0) {
+        snprintf(args, sizeof(args),
+                 "--root \"%s\" models extract --name \"%s\" --textures --out \"%s\"",
+                 game_dir, pattern, o);
+    } else if (strcmp(f, "ttpf") == 0) {
+        snprintf(args, sizeof(args),
+                 "--root \"%s\" models extract --name \"%s\" --raw --out \"%s\"",
+                 game_dir, pattern, o);
+    } else {
+        fprintf(stderr, "Unknown --format '%s' (expected: 3d, png, ttpf)\n", f);
+        return 1;
+    }
+    return run_gta6x(args);
+}
+
+static int cmd_flag_model_info(const char *game_dir, const char *target) {
+    char mjson[2048];
+    snprintf(mjson, sizeof(mjson), "%s/model.json", target);
+    FILE *fp = fopen(mjson, "rb");
+    if (fp) {
+        fclose(fp);
+        const char *py =
+            "import json,os,sys\n"
+            "d=sys.argv[1]\n"
+            "mj=json.load(open(os.path.join(d,'model.json')))\n"
+            "print('Model dir:', d)\n"
+            "print('Buffers:', mj.get('buffer_files',[]))\n"
+            "sysb=os.path.join(d,'sys.bin')\n"
+            "if os.path.exists(sysb): print('sys.bin bytes:', os.path.getsize(sysb))\n"
+            "glb=os.path.join(d,'model.glb')\n"
+            "if os.path.exists(glb): print('model.glb bytes:', os.path.getsize(glb))\n"
+            "matp=os.path.join(d,'materials.json')\n"
+            "if os.path.exists(matp):\n"
+            " mats=json.load(open(matp)).get('materials',[])\n"
+            " print('Materials:', len(mats))\n"
+            " for m in mats[:8]:\n"
+            "  print('  mat', m.get('index'), m.get('class'), 'base=', m.get('base_color'), 'norm=', m.get('normal'))\n";
+        return run_py_inline(py, target, "", "", "");
+    }
+    return cmd_models_list(game_dir, target);
+}
+
+static int cmd_flag_build_texture(const char *input, const char *out_path) {
+    const char *o = (out_path && out_path[0]) ? out_path : "gen/built_assets";
+    const char *py =
+        "import os,shutil,struct,subprocess,sys\n"
+        "inp,out=sys.argv[1],sys.argv[2]\n"
+        "os.makedirs(out if os.path.isdir(inp) or not os.path.splitext(out)[1] else os.path.dirname(out) or '.', exist_ok=True)\n"
+        "def conv_img(src,dst_dds):\n"
+        " tool=shutil.which('magick') or shutil.which('convert')\n"
+        " if tool:\n"
+        "  subprocess.check_call([tool,src,'-define','dds:compression=dxt5',dst_dds])\n"
+        " else:\n"
+        "  raise RuntimeError('ImageMagick (magick/convert) required to encode DDS')\n"
+        " print('Built texture:', dst_dds)\n"
+        "if os.path.isdir(inp):\n"
+        " for n in os.listdir(inp):\n"
+        "  p=os.path.join(inp,n); ln=n.lower()\n"
+        "  if ln.endswith(('.png','.jpg','.tga')):\n"
+        "   conv_img(p, os.path.join(out, os.path.splitext(n)[0]+'.dds'))\n"
+        "  elif ln.endswith(('.glb','.dds','.ttpf')):\n"
+        "   shutil.copy2(p, os.path.join(out,n)); print('Staged:', os.path.join(out,n))\n"
+        "elif inp.lower().endswith(('.png','.jpg','.tga')):\n"
+        " dst=out if out.lower().endswith('.dds') else os.path.join(out, os.path.splitext(os.path.basename(inp))[0]+'.dds')\n"
+        " conv_img(inp,dst)\n"
+        "elif inp.lower().endswith('.glb'):\n"
+        " with open(inp,'rb') as f: magic=f.read(4)\n"
+        " if magic!=b'glTF': sys.exit('Invalid GLB magic')\n"
+        " dst=out if out.lower().endswith('.glb') else os.path.join(out, os.path.basename(inp))\n"
+        " shutil.copy2(inp,dst); print('Staged GLB:', dst)\n"
+        "else:\n"
+        " sys.exit(f'Unsupported input: {inp}')\n";
+    return run_py_inline(py, input, o, "", "");
+}
+
+static int cmd_flag_pack(const char *folder, const char *out_zip, const char *mod_id, int do_check) {
+    char default_zip[2048];
+    if (!out_zip || !out_zip[0]) {
+        snprintf(default_zip, sizeof(default_zip), "%s.zip", folder);
+        out_zip = default_zip;
+    }
+    const char *id = (mod_id && mod_id[0]) ? mod_id : "custom_mod";
+    const char *chk = do_check ? "1" : "0";
+    const char *py =
+        "import hashlib,json,os,struct,sys,zipfile\n"
+        "src,out_zip,mod_id,chk=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4]=='1'\n"
+        "TEX_EXT=('.png','.dds','.ttpf','.ytd','.tga','.jpg')\n"
+        "def img_dims(p):\n"
+        " with open(p,'rb') as f: h=f.read(32)\n"
+        " if h[:8]==b'\\x89PNG\\r\\n\\x1a\\n' and len(h)>=24: return struct.unpack('>II',h[16:24]),'PNG'\n"
+        " if h[:4]==b'DDS ' and len(h)>=20: return struct.unpack('<II',h[12:20])[::-1],'DDS'\n"
+        " if h[:4] in (b'ETPF',b'RDS5'): return (0,0),'TTPF'\n"
+        " return None,'UNKNOWN'\n"
+        "files={}\n"
+        "for dp,_,fn in os.walk(src):\n"
+        " for n in fn:\n"
+        "  p=os.path.join(dp,n); rel=os.path.relpath(p,src).replace('\\\\','/')\n"
+        "  if rel=='mod.json': continue\n"
+        "  ln=n.lower()\n"
+        "  if chk:\n"
+        "   if os.path.getsize(p)==0: sys.exit(f'[CHECK] FAIL empty file: {rel}')\n"
+        "   if ln.endswith(TEX_EXT):\n"
+        "    if not (ln.startswith('gtavi_') or ln.startswith(mod_id.lower()+'_')):\n"
+        "     sys.exit(f'[CHECK] FAIL texture {rel}: must start with gtavi_ or {mod_id}_')\n"
+        "    dims,kind=img_dims(p)\n"
+        "    if kind=='UNKNOWN': sys.exit(f'[CHECK] FAIL bad texture header: {rel}')\n"
+        "    if dims and dims!=(0,0) and (dims[0]%4!=0 or dims[1]%4!=0):\n"
+        "     sys.exit(f'[CHECK] FAIL dims {dims} not 4px-aligned: {rel}')\n"
+        "    ref_j=os.path.splitext(p)[0]+'.json'\n"
+        "    if ln.startswith('gtavi_') and os.path.exists(ref_j):\n"
+        "     rj=json.load(open(ref_j))\n"
+        "     if dims and (dims[0]!=rj.get('width') or dims[1]!=rj.get('height')):\n"
+        "      sys.exit(f'[CHECK] FAIL {rel} dims {dims} != stock {rj.get(\"width\")}x{rj.get(\"height\")}')\n"
+        "   elif ln.endswith('.glb'):\n"
+        "    with open(p,'rb') as f: m=f.read(4)\n"
+        "    if m!=b'glTF': sys.exit(f'[CHECK] FAIL bad GLB magic: {rel}')\n"
+        "  sub='assets/'+rel if ln.endswith(TEX_EXT) and not rel.startswith(('assets/','3d/')) else ('3d/'+rel if ln.endswith('.glb') and not rel.startswith(('assets/','3d/')) else rel)\n"
+        "  files[sub]=open(p,'rb').read()\n"
+        "if chk: print(f'[CHECK] PASS ({len(files)} file(s) validated)')\n"
+        "sigs=[{'name':k,'size':len(v),'hash':hashlib.sha256(v).hexdigest()} for k,v in files.items()]\n"
+        "man={'id':mod_id,'name':mod_id,'version':'1.0.0','author':'basgame1','description':'Packed with rpf_tool','permissions':{'load_assets':True,'load_scripts':False,'load_code':False},'signatures':sigs+[{'name':'mod.json','size':0,'hash':'0'*64}]}\n"
+        "while True:\n"
+        " raw0=json.dumps(man,indent=2).encode()\n"
+        " if man['signatures'][-1]['size']==len(raw0): break\n"
+        " man['signatures'][-1]['size']=len(raw0)\n"
+        "man['signatures'][-1]['hash']=hashlib.sha256(raw0).hexdigest()\n"
+        "raw=json.dumps(man,indent=2).encode()\n"
+        "os.makedirs(os.path.dirname(out_zip) or '.', exist_ok=True)\n"
+        "with zipfile.ZipFile(out_zip,'w',zipfile.ZIP_DEFLATED) as zf:\n"
+        " zf.writestr('mod.json',raw)\n"
+        " for k,v in files.items(): zf.writestr(k,v)\n"
+        "print(f'Packed {len(files)} file(s) -> {out_zip}')\n";
+    return run_py_inline(py, folder, out_zip, id, chk);
+}
+
 static void print_usage(const char *argv0) {
     fprintf(stderr,
             "Usage:\n"
@@ -546,11 +764,55 @@ static void print_usage(const char *argv0) {
             "  %s tex-export <game_dir> <regex> <out_dir> [--png]\n"
             "  %s models-index <game_dir> <archive>\n"
             "  %s models-list <game_dir> <regex>\n"
-            "  %s models-extract <game_dir> <regex> <out_dir>\n",
-            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
+            "  %s models-extract <game_dir> <regex> <out_dir>\n"
+            "Pipeline flags:\n"
+            "  %s --grep|-g <pattern> [--where|-w <path>]\n"
+            "  %s --model-extract|-me <pattern> [--format 3d|png|ttpf] [--out|-o <dir>] [--game <dir>]\n"
+            "  %s --model-info|-mi <dir_or_pattern> [--game <dir>]\n"
+            "  %s --build-texture|-bt <input> [--out|-o <dir_or_file>]\n"
+            "  %s --pack|-p <folder> [--out|-o <out.zip>] [--modid <id>] [--check|-ch]\n",
+            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0,
+            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
 }
 
 int main(int argc, char **argv) {
+    if (argc < 2) {
+        print_usage(argv[0]);
+        return 1;
+    }
+
+    if (argv[1][0] == '-') {
+        const char *grep_pat = NULL, *where_path = NULL, *me_pat = NULL;
+        const char *fmt = "3d", *out_dir = NULL, *mi_target = NULL;
+        const char *bt_in = NULL, *pack_dir = NULL, *game_dir = NULL, *mod_id = NULL;
+        int do_check = 0;
+
+        for (int i = 1; i < argc; i++) {
+            const char *a = argv[i];
+            if ((strcmp(a, "--grep") == 0 || strcmp(a, "-g") == 0) && i + 1 < argc) grep_pat = argv[++i];
+            else if ((strcmp(a, "--where") == 0 || strcmp(a, "-w") == 0) && i + 1 < argc) where_path = argv[++i];
+            else if ((strcmp(a, "--model-extract") == 0 || strcmp(a, "-me") == 0) && i + 1 < argc) me_pat = argv[++i];
+            else if (strcmp(a, "--format") == 0 && i + 1 < argc) fmt = argv[++i];
+            else if ((strcmp(a, "--out") == 0 || strcmp(a, "-o") == 0) && i + 1 < argc) out_dir = argv[++i];
+            else if ((strcmp(a, "--model-info") == 0 || strcmp(a, "-mi") == 0) && i + 1 < argc) mi_target = argv[++i];
+            else if ((strcmp(a, "--build-texture") == 0 || strcmp(a, "-bt") == 0) && i + 1 < argc) bt_in = argv[++i];
+            else if ((strcmp(a, "--pack") == 0 || strcmp(a, "-p") == 0) && i + 1 < argc) pack_dir = argv[++i];
+            else if ((strcmp(a, "--game") == 0 || strcmp(a, "--root") == 0) && i + 1 < argc) game_dir = argv[++i];
+            else if (strcmp(a, "--modid") == 0 && i + 1 < argc) mod_id = argv[++i];
+            else if (strcmp(a, "--check") == 0 || strcmp(a, "-ch") == 0) do_check = 1;
+            else { print_usage(argv[0]); return 1; }
+        }
+
+        const char *gdir = resolve_game_dir(game_dir);
+        if (grep_pat) return cmd_flag_grep(grep_pat, where_path);
+        if (me_pat)   return cmd_flag_model_extract(gdir, me_pat, fmt, out_dir);
+        if (mi_target) return cmd_flag_model_info(gdir, mi_target);
+        if (bt_in)    return cmd_flag_build_texture(bt_in, out_dir);
+        if (pack_dir) return cmd_flag_pack(pack_dir, out_dir, mod_id, do_check);
+        print_usage(argv[0]);
+        return 1;
+    }
+
     if (argc < 3) {
         print_usage(argv[0]);
         return 1;
