@@ -29,6 +29,9 @@ static uint32_t g_idxTexCount = 0;
 static TexOverride g_overrides[MAX_TEX_OVERRIDES];
 static uint32_t g_overrideCount = 0;
 
+static TexOverride g_names[MAX_TEX_OVERRIDES];
+static uint32_t g_nameCount = 0;
+
 uint32_t texmap_joaat(const char *s) {
     uint32_t h = 0;
     if (!s) return 0;
@@ -112,6 +115,52 @@ bool texmap_override(const char *name_or_hash, const char *replacement_path) {
     return true;
 }
 
+bool texmap_resolve_gtavi_asset(const char *extracted_path, const char *filename) {
+    if (!extracted_path || !filename) return false;
+    if (_strnicmp(filename, "gtavi_", 6) != 0) return false;
+
+    char key[64];
+    snprintf(key, sizeof(key), "%s", filename + 6);
+    char *dot = strrchr(key, '.');
+    if (dot) *dot = '\0';
+    if (key[0] == '\0') return false;
+
+    const char *target = NULL;
+    for (uint32_t i = 0; i < g_nameCount; i++) {
+        if (_stricmp(g_names[i].key, key) == 0) {
+            target = g_names[i].path;
+            break;
+        }
+    }
+
+    char resolved[MAX_PATH] = {0};
+    uint32_t entry = 0;
+    if (target) {
+        if (target[0] == '0' && (target[1] == 'x' || target[1] == 'X')) {
+            if (!idx_find_hash(parse_query_hash(target), resolved, sizeof(resolved), &entry)) return false;
+            target = resolved;
+        }
+    } else if (idx_find_hash(texmap_joaat(key), resolved, sizeof(resolved), &entry)) {
+        target = resolved;
+    } else {
+        return false;
+    }
+
+    const char *base = strrchr(target, '/');
+    const char *bslash = strrchr(target, '\\');
+    if (bslash && (!base || bslash > base)) base = bslash;
+    base = base ? base + 1 : target;
+
+    char rule[MAX_PATH * 2];
+    snprintf(rule, sizeof(rule), "%s=%s", base, extracted_path);
+    hook_register_asset(rule);
+
+    char msg[MAX_PATH * 2];
+    snprintf(msg, sizeof(msg), "[TexMap] Routed %s -> %s", filename, base);
+    log_line_utf8(msg);
+    return true;
+}
+
 static void load_idx_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
@@ -162,6 +211,28 @@ void texmap_init(void) {
     char idx_path[MAX_PATH];
     mod_make_rel_path_a(idx_path, sizeof(idx_path), "mods\\texture_map.idx");
     load_idx_file(idx_path);
+
+    char names_path[MAX_PATH];
+    mod_make_rel_path_a(names_path, sizeof(names_path), "mods\\textures\\names.txt");
+    FILE *nf = fopen(names_path, "r");
+    if (nf) {
+        char line[MAX_PATH * 2];
+        while (fgets(line, sizeof(line), nf) && g_nameCount < MAX_TEX_OVERRIDES) {
+            size_t n = strlen(line);
+            while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == '\n')) line[--n] = '\0';
+            if (line[0] == '\0' || line[0] == '#') continue;
+            char *eq = strchr(line, '=');
+            if (!eq) continue;
+            *eq = '\0';
+            char *sp = strchr(eq + 1, ' ');
+            if (sp) *sp = '\0';
+            TexOverride *nm = &g_names[g_nameCount++];
+            nm->hash = texmap_joaat(line);
+            snprintf(nm->key, sizeof(nm->key), "%s", line);
+            snprintf(nm->path, sizeof(nm->path), "%s", eq + 1);
+        }
+        fclose(nf);
+    }
 
     char map_path[MAX_PATH];
     mod_make_rel_path_a(map_path, sizeof(map_path), "mods\\textures\\map.txt");

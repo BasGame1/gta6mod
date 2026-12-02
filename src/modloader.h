@@ -62,6 +62,7 @@ uint32_t texmap_joaat(const char *s);
 void texmap_init(void);
 bool texmap_find(const char *name_or_hash, char *out_path, size_t cap, uint32_t *out_entry);
 bool texmap_override(const char *name_or_hash, const char *replacement_path);
+bool texmap_resolve_gtavi_asset(const char *extracted_path, const char *filename);
 void texmap_stats(uint32_t *out_indexed, uint32_t *out_overrides);
 #endif
 
