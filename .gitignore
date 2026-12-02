@@ -13,3 +13,6 @@ gen/
 patcher
 rpf_tool
 src/embedded_dll.h
+
+# Ignore text files
+*.txtignore
