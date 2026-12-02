@@ -20,8 +20,10 @@
 #define RVA_FN_DECODE_SECTOR_POS   0x04DC3790ULL
 #define RVA_FN_PLAYER_PED_REF      0x05172940ULL
 #define RVA_FN_TELEPORT_PLAYER     0x05C30260ULL
+#define RVA_FN_ADD_PLAYER_MONEY    0x009620E0ULL
 #define RVA_PTR_CLOCK_TIME         0x0AB5CDD0ULL
 #define RVA_PTR_PLAYER_PED         0x0AB56E38ULL
+#define RVA_PTR_STATS_MGR          0x0A922F98ULL
 
 /* Verified RAGE script native wrappers (scrNativeCallContext *) from build 1.0.2.1 */
 #define RVA_FN_NATIVE_PLAYER_PED_ID     0x04504480ULL
@@ -30,12 +32,10 @@
 
 /*
  * Unconfirmed gameplay mutator offsets (kept 0x00000000ULL):
- *   RVA_FN_ADD_PLAYER_MONEY : CStatsMgr (0x0A922F98) uses vtable + JOAAT stat-hash dispatch.
  *   RVA_FN_SPAWN_PED        : CREATE_PED 64-bit native hash unconfirmed for build 1.0.2.1.
  *   RVA_FN_SPAWN_ENTITY     : No (const char*, float, float, float) entity factory confirmed.
  *   RVA_PTR_PLAYER_COORDS   : Engine stores sector-packed vec4 at *(g_LocalPlayerPed+0x70), not a flat float[3] global.
  */
-#define RVA_FN_ADD_PLAYER_MONEY    0x00000000ULL
 #define RVA_FN_SPAWN_PED           0x00000000ULL
 #define RVA_FN_SPAWN_ENTITY        0x00000000ULL
 #define RVA_PTR_PLAYER_COORDS      0x00000000ULL

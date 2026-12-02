@@ -214,12 +214,14 @@ static uint64_t api_spawn(const char *entity_name, float x, float y, float z) {
 
 static bool api_money(int64_t delta) {
     void *fn_addr = resolve_rva(RVA_FN_ADD_PLAYER_MONEY);
-    if (!fn_addr) {
-        log_line_utf8("[Native] money unavailable: RVA_FN_ADD_PLAYER_MONEY unconfirmed.");
+    void **stats_mgr = (void **)resolve_rva(RVA_PTR_STATS_MGR);
+    if (!fn_addr || !stats_mgr || !*stats_mgr) {
+        log_line_utf8("[Native] money unavailable: CStatsMgr not ready.");
         return false;
     }
-    typedef void (__fastcall *AddMoneyFn)(int64_t);
-    ((AddMoneyFn)fn_addr)(delta);
+    typedef void (__fastcall *IncrementStatFn)(const uint32_t *, int32_t);
+    uint32_t key[3] = { texmap_joaat("SP0_TOTAL_CASH"), 0, 0 };
+    ((IncrementStatFn)fn_addr)(key, (int32_t)delta);
     events_fire(delta >= 0 ? EVT_MONEY_INCREASE : EVT_MONEY_DECREASE, delta, "money");
     return true;
 }
