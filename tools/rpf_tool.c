@@ -534,6 +534,45 @@ static int cmd_models_extract(const char *game_dir, const char *pattern, const c
     return run_gta6x(args);
 }
 
+static void print_gtavi_gradient(const char *s) {
+    if (!s || !s[0]) return;
+    size_t len = strlen(s);
+    for (size_t i = 0; i < len; i++) {
+        double t = (len <= 1) ? 0.0 : (double)i / (double)(len - 1);
+        int r, g, b;
+        if (t < 0.5) {
+            double u = t * 2.0;
+            r = (int)(255.0 + u * (168.0 - 255.0));
+            g = (int)(95.0  + u * (85.0  - 95.0));
+            b = (int)(162.0 + u * (247.0 - 162.0));
+        } else {
+            double u = (t - 0.5) * 2.0;
+            r = (int)(168.0 + u * (0.0   - 168.0));
+            g = (int)(85.0  + u * (229.0 - 85.0));
+            b = (int)(247.0 + u * (255.0 - 247.0));
+        }
+        printf("\033[38;2;%d;%d;%dm%c", r, g, b, s[i]);
+    }
+    printf("\033[0m");
+}
+
+static void log_info(const char *msg) {
+    print_gtavi_gradient("[INFO] ");
+    print_gtavi_gradient(msg);
+    printf("\n");
+}
+
+static void log_ok(const char *msg) {
+    printf("\033[32m[SUCCESS]\033[0m ");
+    print_gtavi_gradient(msg);
+    printf("\n");
+}
+
+static void log_err(const char *msg) {
+    fprintf(stderr, "\033[31m[ERROR]\033[0m ");
+    fprintf(stderr, "\033[38;2;255;140;140m%s\033[0m\n", msg);
+}
+
 static const char *resolve_game_dir(const char *explicit_dir) {
     if (explicit_dir && explicit_dir[0]) return explicit_dir;
     const char *env = getenv("GTA6_ROOT");
@@ -626,7 +665,26 @@ static int cmd_flag_model_extract(const char *game_dir, const char *pattern, con
         fprintf(stderr, "Unknown --format '%s' (expected: 3d, png, ttpf)\n", f);
         return 1;
     }
-    return run_gta6x(args);
+    int rc = run_gta6x(args);
+    if (rc == 0 && strcmp(f, "3d") == 0) {
+        /* Ensure relative textures/ttpf/... URIs inside model.glb resolve alongside ../../../textures/ttpf/... */
+        const char *fix_py =
+            "import os,shutil,sys\n"
+            "out=sys.argv[1]; tex=os.path.join(out,'textures')\n"
+            "mroot=os.path.join(out,'models')\n"
+            "if os.path.isdir(tex) and os.path.isdir(mroot):\n"
+            " for dp,dn,fn in os.walk(mroot):\n"
+            "  if 'model.glb' in fn:\n"
+            "   dst=os.path.join(dp,'textures')\n"
+            "   if not os.path.exists(dst):\n"
+            "    try: os.symlink(os.path.abspath(tex), dst)\n"
+            "    except Exception: shutil.copytree(tex, dst)\n";
+        run_py_inline(fix_py, o, "", "", "");
+        log_ok("Extracted 3D models and linked textures.");
+    } else if (rc != 0) {
+        log_err("Model extraction failed.");
+    }
+    return rc;
 }
 
 static int cmd_flag_model_info(const char *game_dir, const char *target) {
@@ -750,29 +808,37 @@ static int cmd_flag_pack(const char *folder, const char *out_zip, const char *mo
 }
 
 static void print_usage(const char *argv0) {
-    fprintf(stderr,
-            "Usage:\n"
-            "  %s inspect <archive.rpf|container.ttpf>\n"
-            "  %s list <container.ttpf> [limit]\n"
-            "  %s dump-header <archive> <out.bin>\n"
-            "  %s tex-index <game_dir> <out.idx>\n"
-            "  %s tex-find <index.idx> <name|0xhash>\n"
-            "  %s tex-catalog <index.idx> <out.txt>\n"
-            "  %s tex-pull <game_dir> <index.idx> <name|0xhash> <out.bin>\n"
-            "  %s rpf9-names <game_dir> <out_names.json>\n"
-            "  %s rpf9-unpack <game_dir> <archive.rpf> <out_dir> [names.json]\n"
-            "  %s tex-export <game_dir> <regex> <out_dir> [--png]\n"
-            "  %s models-index <game_dir> <archive>\n"
-            "  %s models-list <game_dir> <regex>\n"
-            "  %s models-extract <game_dir> <regex> <out_dir>\n"
-            "Pipeline flags:\n"
-            "  %s --grep|-g <pattern> [--where|-w <path>]\n"
-            "  %s --model-extract|-me <pattern> [--format 3d|png|ttpf] [--out|-o <dir>] [--game <dir>]\n"
-            "  %s --model-info|-mi <dir_or_pattern> [--game <dir>]\n"
-            "  %s --build-texture|-bt <input> [--out|-o <dir_or_file>]\n"
-            "  %s --pack|-p <folder> [--out|-o <out.zip>] [--modid <id>] [--check|-ch]\n",
-            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0,
-            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
+    char hdr[256];
+    snprintf(hdr, sizeof(hdr), "MDK Multipurpose Tool (%s) - RPF9 / TTPF / 3D / Mod Packer", argv0);
+    print_gtavi_gradient(hdr);
+    printf("\n\n");
+    print_gtavi_gradient("Subcommands:");
+    printf("\n");
+    fprintf(stdout,
+            "  %s inspect <archive.rpf|container.ttpf>          Inspect RPF9/RDS5 archive header\n"
+            "  %s list <container.ttpf> [limit]                 List ETPF texture entries\n"
+            "  %s dump-header <archive> <out.bin>               Dump raw archive header\n"
+            "  %s tex-index <game_dir> <out.idx>                Build MDKT texture index\n"
+            "  %s tex-find <index.idx> <name|0xhash>            Find texture container by name/hash\n"
+            "  %s tex-catalog <index.idx> <out.txt>             Export classified texture catalog\n"
+            "  %s tex-pull <game_dir> <index.idx> <q> <out>     Extract raw texture bytes\n"
+            "  %s rpf9-names <game_dir> <out_names.json>        Build RPF9 identifier dictionary\n"
+            "  %s rpf9-unpack <game_dir> <rpf> <out> [names]    Decrypt & extract RPF9 archive\n"
+            "  %s tex-export <game_dir> <regex> <out> [--png]   Export embedded DDS/PNG textures\n"
+            "  %s models-index <game_dir> <archive>             Index 3D models via SixNG\n"
+            "  %s models-list <game_dir> <regex>                List indexed 3D models\n"
+            "  %s models-extract <game_dir> <regex> <out_dir>   Extract GLB models + textures\n\n",
+            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
+    print_gtavi_gradient("Pipeline Flags:");
+    printf("\n");
+    fprintf(stdout,
+            "  -h,  --help                                      Show this help message\n"
+            "  -g,  --grep <pattern> [-w|--where <path>]        Search files & .sixng-work indexes (default: pwd)\n"
+            "  -me, --model-extract <pattern>                   Extract model (--format 3d|png|ttpf, --out <dir>)\n"
+            "  -mi, --model-info <dir_or_pattern>               Show model buffers, materials & texture info\n"
+            "  -bt, --build-texture <input> [--out|-o <dir>]    Convert PNG/JPG/TGA/GLB into game-ready DDS/assets\n"
+            "  -p,  --pack <folder> [--out <zip>] [--check|-ch] Validate (--check) and pack signed mod .zip\n"
+            "       --game <dir> | --modid <id>                 Optional game root / mod ID override\n");
 }
 
 int main(int argc, char **argv) {
@@ -789,7 +855,11 @@ int main(int argc, char **argv) {
 
         for (int i = 1; i < argc; i++) {
             const char *a = argv[i];
-            if ((strcmp(a, "--grep") == 0 || strcmp(a, "-g") == 0) && i + 1 < argc) grep_pat = argv[++i];
+            if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
+                print_usage(argv[0]);
+                return 0;
+            }
+            else if ((strcmp(a, "--grep") == 0 || strcmp(a, "-g") == 0) && i + 1 < argc) grep_pat = argv[++i];
             else if ((strcmp(a, "--where") == 0 || strcmp(a, "-w") == 0) && i + 1 < argc) where_path = argv[++i];
             else if ((strcmp(a, "--model-extract") == 0 || strcmp(a, "-me") == 0) && i + 1 < argc) me_pat = argv[++i];
             else if (strcmp(a, "--format") == 0 && i + 1 < argc) fmt = argv[++i];
@@ -798,17 +868,17 @@ int main(int argc, char **argv) {
             else if ((strcmp(a, "--build-texture") == 0 || strcmp(a, "-bt") == 0) && i + 1 < argc) bt_in = argv[++i];
             else if ((strcmp(a, "--pack") == 0 || strcmp(a, "-p") == 0) && i + 1 < argc) pack_dir = argv[++i];
             else if ((strcmp(a, "--game") == 0 || strcmp(a, "--root") == 0) && i + 1 < argc) game_dir = argv[++i];
-            else if (strcmp(a, "--modid") == 0 && i + 1 < argc) mod_id = argv[++i];
+            else if ((strcmp(a, "--modid") == 0 && i + 1 < argc)) mod_id = argv[++i];
             else if (strcmp(a, "--check") == 0 || strcmp(a, "-ch") == 0) do_check = 1;
-            else { print_usage(argv[0]); return 1; }
+            else { log_err("Unknown or incomplete flag. Use --help."); print_usage(argv[0]); return 1; }
         }
 
         const char *gdir = resolve_game_dir(game_dir);
-        if (grep_pat) return cmd_flag_grep(grep_pat, where_path);
-        if (me_pat)   return cmd_flag_model_extract(gdir, me_pat, fmt, out_dir);
-        if (mi_target) return cmd_flag_model_info(gdir, mi_target);
-        if (bt_in)    return cmd_flag_build_texture(bt_in, out_dir);
-        if (pack_dir) return cmd_flag_pack(pack_dir, out_dir, mod_id, do_check);
+        if (grep_pat) { log_info("Running --grep search..."); return cmd_flag_grep(grep_pat, where_path); }
+        if (me_pat)   { log_info("Extracting model..."); return cmd_flag_model_extract(gdir, me_pat, fmt, out_dir); }
+        if (mi_target) { log_info("Inspecting model info..."); return cmd_flag_model_info(gdir, mi_target); }
+        if (bt_in)    { log_info("Building texture/asset..."); return cmd_flag_build_texture(bt_in, out_dir); }
+        if (pack_dir) { log_info("Packing mod archive..."); return cmd_flag_pack(pack_dir, out_dir, mod_id, do_check); }
         print_usage(argv[0]);
         return 1;
     }
