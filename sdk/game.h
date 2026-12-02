@@ -65,6 +65,8 @@ typedef struct {
     void     (*get_player_pos)(float *out_x, float *out_y, float *out_z);
     float    (*get_fps)(void);
     void     (*log)(const char *msg);
+    bool     (*stat_set)(const char *stat_name, int32_t value);
+    bool     (*stat_add)(const char *stat_name, int32_t delta);
 } GameAPI;
 
 #ifndef MODLOADER_INTERNAL
@@ -90,6 +92,8 @@ static const GameAPI *g_api = NULL;
 #define destroy(handle)                   (g_api->destroy((handle)))
 #define destroy_fun(addr)                 (g_api->destroy_fun((addr)))
 #define debug(enable)                     (g_api->debug((enable)))
+#define stat_set(name, val)               (g_api->stat_set((name), (val)))
+#define stat_add(name, delta)             (g_api->stat_add((name), (delta)))
 #endif /* MODLOADER_INTERNAL */
 
 #ifdef _WIN32
