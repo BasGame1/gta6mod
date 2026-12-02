@@ -1,3 +1,6 @@
 [submodule "minhook"]
 	path = minhook
 	url = https://github.com/TsudaKageyu/minhook.git
+[submodule "gta6-explorer"]
+	path = gta6-explorer
+	url = https://github.com/HolyRoses/gta6-explorer.git

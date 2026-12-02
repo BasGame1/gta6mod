@@ -31,9 +31,9 @@ DLL_SRCS    := src/dllmain.c src/hooker.c src/logger.c \
                minhook/src/buffer.c minhook/src/hook.c \
                minhook/src/trampoline.c minhook/src/hde/hde64.c
 
-.PHONY: all windows linux minhook clean
+.PHONY: all windows linux minhook gta6-explorer clean
 
-all: minhook $(BIN) $(RPF_BIN) $(EX_ASI)
+all: minhook gta6-explorer $(BIN) $(RPF_BIN) $(EX_ASI)
 
 windows:
 	$(MAKE) TARGET_OS=windows all
@@ -43,6 +43,9 @@ linux:
 
 minhook:
 	@if [ ! -d "minhook" ]; then git clone --depth 1 https://github.com/TsudaKageyu/minhook.git minhook; fi
+
+gta6-explorer:
+	@if [ ! -d "gta6-explorer/gta6x" ]; then git submodule update --init --recursive gta6-explorer; fi
 
 $(GEN_DIR):
 	mkdir -p $(GEN_DIR)

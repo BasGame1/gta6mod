@@ -470,6 +470,44 @@ static int cmd_tex_pull(const char *game_dir, const char *idx_path, const char *
     return 0;
 }
 
+static int run_gta6x(const char *args) {
+    char cmd[4096];
+#ifdef _WIN32
+    snprintf(cmd, sizeof(cmd), "set PYTHONPATH=gta6-explorer&& python -m gta6x %s", args);
+#else
+    snprintf(cmd, sizeof(cmd), "PYTHONPATH=gta6-explorer python3 -m gta6x %s", args);
+#endif
+    return system(cmd);
+}
+
+static int cmd_rpf9_names(const char *game_dir, const char *out_json) {
+    char args[3072];
+    snprintf(args, sizeof(args), "--root \"%s\" names build --out \"%s\"", game_dir, out_json);
+    return run_gta6x(args);
+}
+
+static int cmd_rpf9_unpack(const char *game_dir, const char *archive, const char *out_dir, const char *names_json) {
+    char args[3584];
+    if (names_json && names_json[0]) {
+        snprintf(args, sizeof(args),
+                 "rpf9 --exe \"%s/game_scarlett_master.exe\" --names \"%s\" --extract-all --output-dir \"%s\" \"%s\"",
+                 game_dir, names_json, out_dir, archive);
+    } else {
+        snprintf(args, sizeof(args),
+                 "rpf9 --exe \"%s/game_scarlett_master.exe\" --extract-all --output-dir \"%s\" \"%s\"",
+                 game_dir, out_dir, archive);
+    }
+    return run_gta6x(args);
+}
+
+static int cmd_tex_export(const char *game_dir, const char *pattern, const char *out_dir, int png) {
+    char args[3584];
+    snprintf(args, sizeof(args),
+             "--root \"%s\" textures --embedded --full --name \"%s\" --out \"%s\"%s",
+             game_dir, pattern, out_dir, png ? " --png" : "");
+    return run_gta6x(args);
+}
+
 static void print_usage(const char *argv0) {
     fprintf(stderr,
             "Usage:\n"
@@ -479,8 +517,11 @@ static void print_usage(const char *argv0) {
             "  %s tex-index <game_dir> <out.idx>\n"
             "  %s tex-find <index.idx> <name|0xhash>\n"
             "  %s tex-catalog <index.idx> <out.txt>\n"
-            "  %s tex-pull <game_dir> <index.idx> <name|0xhash> <out.bin>\n",
-            argv0, argv0, argv0, argv0, argv0, argv0, argv0);
+            "  %s tex-pull <game_dir> <index.idx> <name|0xhash> <out.bin>\n"
+            "  %s rpf9-names <game_dir> <out_names.json>\n"
+            "  %s rpf9-unpack <game_dir> <archive.rpf> <out_dir> [names.json]\n"
+            "  %s tex-export <game_dir> <regex> <out_dir> [--png]\n",
+            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
 }
 
 int main(int argc, char **argv) {
@@ -505,6 +546,19 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "tex-pull") == 0) {
         if (argc < 6) { print_usage(argv[0]); return 1; }
         return cmd_tex_pull(argv[2], argv[3], argv[4], argv[5]);
+    }
+    if (strcmp(cmd, "rpf9-names") == 0) {
+        if (argc < 4) { print_usage(argv[0]); return 1; }
+        return cmd_rpf9_names(argv[2], argv[3]);
+    }
+    if (strcmp(cmd, "rpf9-unpack") == 0) {
+        if (argc < 5) { print_usage(argv[0]); return 1; }
+        return cmd_rpf9_unpack(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : NULL);
+    }
+    if (strcmp(cmd, "tex-export") == 0) {
+        if (argc < 5) { print_usage(argv[0]); return 1; }
+        int png = (argc >= 6 && strcmp(argv[5], "--png") == 0) ? 1 : 0;
+        return cmd_tex_export(argv[2], argv[3], argv[4], png);
     }
     const char *path = argv[2];
     FILE *f = fopen(path, "rb");
