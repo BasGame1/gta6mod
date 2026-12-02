@@ -18,24 +18,24 @@
 #define RVA_FN_SET_CLOCK_TIME      0x04EBB720ULL
 #define RVA_FN_GET_PLAYER_POS      0x04F93C60ULL
 #define RVA_FN_DECODE_SECTOR_POS   0x04DC3790ULL
+#define RVA_FN_PLAYER_PED_REF      0x05172940ULL
+#define RVA_FN_TELEPORT_PLAYER     0x05C30260ULL
 #define RVA_PTR_CLOCK_TIME         0x0AB5CDD0ULL
 #define RVA_PTR_PLAYER_PED         0x0AB56E38ULL
 
+/* Verified RAGE script native wrappers (scrNativeCallContext *) from build 1.0.2.1 */
+#define RVA_FN_NATIVE_PLAYER_PED_ID     0x04504480ULL
+#define RVA_FN_NATIVE_SET_ENTITY_COORDS 0x03C13760ULL
+#define RVA_FN_NATIVE_GET_ENTITY_COORDS 0x03C09D00ULL
+
 /*
- * Internal helper RVAs confirmed by static analysis (not part of GameAPI; use via sdk/game.h hooks only):
- *   RVA_FN_GET_PLAYER_POS  : void f(undefined1(*out)[16]) — reads DAT_14ab56e38+0x70 (packed sector vec4),
- *                            then calls RVA_FN_DECODE_SECTOR_POS to unpack to world floats.
- *   RVA_PTR_PLAYER_PED     : longlong* — pointer to local player CPed object (0 when not in world).
- *   entity type 3 setter   : RVA 0x02EB0750 (thunk 0x02EB0740) — sets *(obj+0x30)=3, 9 bytes, no ABI for creation.
- *   g_StatsMgr             : RVA 0x0A922F98 — CStatsMgr singleton pointer.
- *
- * Unconfirmed gameplay mutator offsets: none of the candidates in game_scarlett_master.exe
- * match the GameAPI calling convention ((const char*,float,float,float) or (int64_t)).
- * CStatsMgr stat-add/set, CPed factory, and teleport are behind internal vtable dispatch;
- * direct call without full RTTI/runtime resolver is unsafe and left at 0x00000000ULL.
+ * Unconfirmed gameplay mutator offsets (kept 0x00000000ULL):
+ *   RVA_FN_ADD_PLAYER_MONEY : CStatsMgr (0x0A922F98) uses vtable + JOAAT stat-hash dispatch.
+ *   RVA_FN_SPAWN_PED        : CREATE_PED 64-bit native hash unconfirmed for build 1.0.2.1.
+ *   RVA_FN_SPAWN_ENTITY     : No (const char*, float, float, float) entity factory confirmed.
+ *   RVA_PTR_PLAYER_COORDS   : Engine stores sector-packed vec4 at *(g_LocalPlayerPed+0x70), not a flat float[3] global.
  */
 #define RVA_FN_ADD_PLAYER_MONEY    0x00000000ULL
-#define RVA_FN_TELEPORT_PLAYER     0x00000000ULL
 #define RVA_FN_SPAWN_PED           0x00000000ULL
 #define RVA_FN_SPAWN_ENTITY        0x00000000ULL
 #define RVA_PTR_PLAYER_COORDS      0x00000000ULL

@@ -250,17 +250,19 @@ static bool api_night(void) {
 
 static bool api_tp(float x, float y, float z) {
     void *fn_addr = resolve_rva(RVA_FN_TELEPORT_PLAYER);
-    if (fn_addr) {
-        typedef void (__fastcall *TeleportFn)(float, float, float);
-        ((TeleportFn)fn_addr)(x, y, z);
-        return true;
-    }
-    float *coords = (float *)resolve_rva(RVA_PTR_PLAYER_COORDS);
-    if (coords) {
-        coords[0] = x;
-        coords[1] = y;
-        coords[2] = z;
-        return true;
+    void *ref_addr = resolve_rva(RVA_FN_PLAYER_PED_REF);
+    if (fn_addr && ref_addr) {
+        _Alignas(16) uint64_t ref[2] = {0, 0};
+        typedef void (__fastcall *GetRefFn)(uint64_t *);
+        ((GetRefFn)ref_addr)(ref);
+        if (ref[0] != 0 || ref[1] != 0) {
+            _Alignas(16) float pos[4] = {x, y, z, 0.0f};
+            typedef void (__fastcall *SetEntityCoordsFn)(const uint64_t *, const float *, int, int, int, int, uint32_t);
+            ((SetEntityCoordsFn)fn_addr)(ref, pos, 0, 0, 0, 1, 0);
+            return true;
+        }
+        log_line_utf8("[Native] tp skipped: local player ref is null.");
+        return false;
     }
     log_line_utf8("[Native] tp unavailable: RVA_FN_TELEPORT_PLAYER unconfirmed.");
     return false;
