@@ -16,3 +16,6 @@ src/embedded_dll.h
 
 # Ignore text files
 *.txtignore
+
+# Ignore generated index
+.sixng-work/
