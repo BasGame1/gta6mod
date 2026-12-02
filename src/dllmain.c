@@ -212,16 +212,32 @@ static uint64_t api_spawn(const char *entity_name, float x, float y, float z) {
     return ((SpawnEntFn)fn_addr)(entity_name, x, y, z);
 }
 
-static bool api_money(int64_t delta) {
-    void *fn_addr = resolve_rva(RVA_FN_ADD_PLAYER_MONEY);
+static bool stat_call(uintptr_t fn_rva, const char *stat_name, int32_t val) {
+    void *fn_addr = resolve_rva(fn_rva);
     void **stats_mgr = (void **)resolve_rva(RVA_PTR_STATS_MGR);
-    if (!fn_addr || !stats_mgr || !*stats_mgr) {
-        log_line_utf8("[Native] money unavailable: CStatsMgr not ready.");
+    if (!fn_addr || !stats_mgr || !*stats_mgr || !stat_name || !stat_name[0]) {
+        log_line_utf8("[Native] stat unavailable: CStatsMgr not ready.");
         return false;
     }
-    typedef void (__fastcall *IncrementStatFn)(const uint32_t *, int32_t);
-    uint32_t key[3] = { texmap_joaat("SP0_TOTAL_CASH"), 0, 0 };
-    ((IncrementStatFn)fn_addr)(key, (int32_t)delta);
+    uint32_t h = (stat_name[0] == '0' && (stat_name[1] == 'x' || stat_name[1] == 'X'))
+        ? (uint32_t)strtoul(stat_name, NULL, 16)
+        : texmap_joaat(stat_name);
+    typedef void (__fastcall *StatFn)(const uint32_t *, int32_t);
+    uint32_t key[3] = { h, 0, 0 };
+    ((StatFn)fn_addr)(key, val);
+    return true;
+}
+
+static bool api_stat_set(const char *stat_name, int32_t value) {
+    return stat_call(RVA_FN_SET_STAT, stat_name, value);
+}
+
+static bool api_stat_add(const char *stat_name, int32_t delta) {
+    return stat_call(RVA_FN_ADD_PLAYER_MONEY, stat_name, delta);
+}
+
+static bool api_money(int64_t delta) {
+    if (!api_stat_add("SP0_TOTAL_CASH", (int32_t)delta)) return false;
     events_fire(delta >= 0 ? EVT_MONEY_INCREASE : EVT_MONEY_DECREASE, delta, "money");
     return true;
 }
@@ -350,7 +366,9 @@ GameAPI g_exposed_api = {
     .debug         = api_debug,
     .get_player_pos = api_get_player_pos,
     .get_fps       = api_get_fps,
-    .log           = api_log
+    .log           = api_log,
+    .stat_set      = api_stat_set,
+    .stat_add      = api_stat_add
 };
 
 __declspec(dllexport) void ModLoader_InitStub(void) {

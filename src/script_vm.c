@@ -75,11 +75,21 @@ bool vm_exec_command(const char *line) {
             return texmap_override(arg1, arg2);
         }
         return false;
+    } else if (strcmp(cmd, "stat_set") == 0) {
+        if (sscanf(line, "%*s %255s %lld", arg1, &amount) == 2) {
+            return g_exposed_api.stat_set(arg1, (int32_t)amount);
+        }
+        return false;
+    } else if (strcmp(cmd, "stat_add") == 0) {
+        if (sscanf(line, "%*s %255s %lld", arg1, &amount) == 2) {
+            return g_exposed_api.stat_add(arg1, (int32_t)amount);
+        }
+        return false;
     } else if (strcmp(cmd, "menu") == 0) {
         menu_toggle();
         return true;
     } else if (strcmp(cmd, "help") == 0) {
-        printf("Commands: menu | tex_find <name|0xhash> | tex_map <name|0xhash> <path> | day | night | money <delta> | tp <x> <y> <z> | "
+        printf("Commands: menu | stat_set <name|0xhash> <val> | stat_add <name|0xhash> <delta> | tex_find <name|0xhash> | tex_map <name|0xhash> <path> | day | night | money <delta> | tp <x> <y> <z> | "
                "spawn_npc <id> <x> <y> <z> | spawn <id> <x> <y> <z> | "
                "load_assets <path> | death | script <path> | echo <text> | pos | fps | logo | info\n");
         return true;
