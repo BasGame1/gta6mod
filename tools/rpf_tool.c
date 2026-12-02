@@ -296,12 +296,9 @@ static int cmd_tex_index(const char *game_dir, const char *out_idx) {
     return 0;
 }
 
-static int cmd_tex_find(const char *idx_path, const char *query) {
+static int load_mdkt(const char *idx_path, char ***out_paths, uint32_t *out_fcnt, TexIdxEntry **out_entries, uint32_t *out_tcnt) {
     FILE *f = fopen(idx_path, "rb");
-    if (!f) {
-        perror("fopen");
-        return 1;
-    }
+    if (!f) { perror("fopen"); return 1; }
     uint32_t hdr[3];
     if (fread(hdr, sizeof(uint32_t), 3, f) != 3 || hdr[0] != MAGIC_MDKT) {
         fprintf(stderr, "Invalid MDKT index: %s\n", idx_path);
@@ -327,6 +324,24 @@ static int cmd_tex_find(const char *idx_path, const char *query) {
         return 1;
     }
     fclose(f);
+    *out_paths = paths;
+    *out_fcnt = file_cnt;
+    *out_entries = entries;
+    *out_tcnt = tex_cnt;
+    return 0;
+}
+
+static void free_mdkt(char **paths, uint32_t fcnt, TexIdxEntry *entries) {
+    for (uint32_t i = 0; i < fcnt; i++) free(paths[i]);
+    free(paths);
+    free(entries);
+}
+
+static int cmd_tex_find(const char *idx_path, const char *query) {
+    char **paths = NULL;
+    TexIdxEntry *entries = NULL;
+    uint32_t file_cnt = 0, tex_cnt = 0;
+    if (load_mdkt(idx_path, &paths, &file_cnt, &entries, &tex_cnt) != 0) return 1;
 
     uint32_t target = (strncmp(query, "0x", 2) == 0 || strncmp(query, "0X", 2) == 0)
         ? (uint32_t)strtoul(query, NULL, 16)
@@ -350,10 +365,109 @@ static int cmd_tex_find(const char *idx_path, const char *query) {
     if (hits == 0) {
         printf("NOT FOUND hash=0x%08X (searched %u textures)\n", target, tex_cnt);
     }
-    for (uint32_t i = 0; i < file_cnt; i++) free(paths[i]);
-    free(paths);
-    free(entries);
+    free_mdkt(paths, file_cnt, entries);
     return hits > 0 ? 0 : 1;
+}
+
+static int cmd_tex_catalog(const char *idx_path, const char *out_txt) {
+    char **paths = NULL;
+    TexIdxEntry *entries = NULL;
+    uint32_t file_cnt = 0, tex_cnt = 0;
+    if (load_mdkt(idx_path, &paths, &file_cnt, &entries, &tex_cnt) != 0) return 1;
+
+    FILE *out = fopen(out_txt, "w");
+    if (!out) { perror("fopen"); free_mdkt(paths, file_cnt, entries); return 1; }
+    fprintf(out, "# MDK Classified Texture Catalog (%u textures, %u containers)\n", tex_cnt, file_cnt);
+    fprintf(out, "# Format: <category>_<file>_<entry>=data/ttdb/<container> # hash=0x<hex> desc=(0x...,0x...)\n");
+    for (uint32_t i = 0; i < tex_cnt; i++) {
+        const TexIdxEntry *e = &entries[i];
+        const char *rel = paths[e->file_id];
+        const char *slash = strchr(rel, '/');
+        char cat[64] = "misc";
+        if (slash && (size_t)(slash - rel) < sizeof(cat)) {
+            memcpy(cat, rel, (size_t)(slash - rel));
+            cat[slash - rel] = '\0';
+        }
+        fprintf(out, "%s_%u_%u=data/ttdb/%s # hash=0x%08X desc=(0x%08X,0x%08X)\n",
+                cat, e->file_id, e->tex_idx, rel, e->hash, e->desc0, e->desc1);
+    }
+    fclose(out);
+    printf("Exported %u classified texture entries -> %s\n", tex_cnt, out_txt);
+    free_mdkt(paths, file_cnt, entries);
+    return 0;
+}
+
+static int cmd_tex_pull(const char *game_dir, const char *idx_path, const char *query, const char *out_file) {
+    char **paths = NULL;
+    TexIdxEntry *entries = NULL;
+    uint32_t file_cnt = 0, tex_cnt = 0;
+    if (load_mdkt(idx_path, &paths, &file_cnt, &entries, &tex_cnt) != 0) return 1;
+
+    uint32_t target = (strncmp(query, "0x", 2) == 0 || strncmp(query, "0X", 2) == 0)
+        ? (uint32_t)strtoul(query, NULL, 16)
+        : joaat_lower(query);
+
+    uint32_t lo = 0, hi = tex_cnt;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (entries[mid].hash < target) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo >= tex_cnt || entries[lo].hash != target) {
+        fprintf(stderr, "Texture 0x%08X not found in %s\n", target, idx_path);
+        free_mdkt(paths, file_cnt, entries);
+        return 1;
+    }
+
+    const TexIdxEntry *e = &entries[lo];
+    char ttpf_path[2048];
+    snprintf(ttpf_path, sizeof(ttpf_path), "%s/data/ttdb/%s", game_dir, paths[e->file_id]);
+    FILE *in = fopen(ttpf_path, "rb");
+    if (!in) { perror("fopen"); free_mdkt(paths, file_cnt, entries); return 1; }
+
+    uint8_t hdr[16];
+    if (fread(hdr, 1, 16, in) != 16 || rd_u32(hdr) != MAGIC_RDS5) {
+        fprintf(stderr, "Not RDS5: %s\n", ttpf_path);
+        fclose(in);
+        free_mdkt(paths, file_cnt, entries);
+        return 1;
+    }
+    uint32_t rds_cnt = rd_u32(hdr + 4);
+    uint64_t fsz = file_size_u64(in);
+    uint32_t chunk_idx = (uint32_t)e->tex_idx + 1u;
+    if (chunk_idx >= rds_cnt) chunk_idx = rds_cnt > 1 ? 1 : 0;
+
+    uint8_t rec[16];
+    if (fseek(in, 16L + (long)chunk_idx * 8L, SEEK_SET) != 0 || fread(rec, 1, 8, in) != 8) {
+        fclose(in);
+        free_mdkt(paths, file_cnt, entries);
+        return 1;
+    }
+    uint64_t start_off = (uint64_t)(rd_u32(rec) & 0x0FFFFFFFu) * 256ULL;
+    uint64_t end_off = fsz;
+    if (chunk_idx + 1u < rds_cnt && fread(rec + 8, 1, 8, in) == 8) {
+        uint64_t nxt = (uint64_t)(rd_u32(rec + 8) & 0x0FFFFFFFu) * 256ULL;
+        if (nxt > start_off && nxt <= fsz) end_off = nxt;
+    }
+    if (start_off >= end_off) start_off = 0;
+    uint64_t len = end_off - start_off;
+    if (len > 64ULL * 1024ULL * 1024ULL) len = 64ULL * 1024ULL * 1024ULL;
+
+    uint8_t *buf = (uint8_t *)malloc((size_t)len);
+    FILE *out = fopen(out_file, "wb");
+    if (!buf || !out || fseek(in, (long)start_off, SEEK_SET) != 0 || fread(buf, 1, (size_t)len, in) != (size_t)len) {
+        fprintf(stderr, "Failed extracting chunk from %s\n", ttpf_path);
+        free(buf); if (out) fclose(out); fclose(in); free_mdkt(paths, file_cnt, entries);
+        return 1;
+    }
+    fwrite(buf, 1, (size_t)len, out);
+    fclose(out);
+    fclose(in);
+    free(buf);
+    printf("Pulled 0x%08X (%llu bytes from data/ttdb/%s chunk=%u) -> %s\n",
+           e->hash, (unsigned long long)len, paths[e->file_id], chunk_idx, out_file);
+    free_mdkt(paths, file_cnt, entries);
+    return 0;
 }
 
 static void print_usage(const char *argv0) {
@@ -363,8 +477,10 @@ static void print_usage(const char *argv0) {
             "  %s list <container.ttpf> [limit]\n"
             "  %s dump-header <archive> <out.bin>\n"
             "  %s tex-index <game_dir> <out.idx>\n"
-            "  %s tex-find <index.idx> <name|0xhash>\n",
-            argv0, argv0, argv0, argv0, argv0);
+            "  %s tex-find <index.idx> <name|0xhash>\n"
+            "  %s tex-catalog <index.idx> <out.txt>\n"
+            "  %s tex-pull <game_dir> <index.idx> <name|0xhash> <out.bin>\n",
+            argv0, argv0, argv0, argv0, argv0, argv0, argv0);
 }
 
 int main(int argc, char **argv) {
@@ -381,6 +497,14 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "tex-find") == 0) {
         if (argc < 4) { print_usage(argv[0]); return 1; }
         return cmd_tex_find(argv[2], argv[3]);
+    }
+    if (strcmp(cmd, "tex-catalog") == 0) {
+        if (argc < 4) { print_usage(argv[0]); return 1; }
+        return cmd_tex_catalog(argv[2], argv[3]);
+    }
+    if (strcmp(cmd, "tex-pull") == 0) {
+        if (argc < 6) { print_usage(argv[0]); return 1; }
+        return cmd_tex_pull(argv[2], argv[3], argv[4], argv[5]);
     }
     const char *path = argv[2];
     FILE *f = fopen(path, "rb");
