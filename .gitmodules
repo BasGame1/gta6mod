@@ -4,3 +4,6 @@
 [submodule "gta6-explorer"]
 	path = gta6-explorer
 	url = https://github.com/HolyRoses/gta6-explorer.git
+[submodule "SixNG"]
+	path = SixNG
+	url = https://github.com/holdmysocks/SixNG.git

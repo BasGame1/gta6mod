@@ -31,9 +31,9 @@ DLL_SRCS    := src/dllmain.c src/hooker.c src/logger.c \
                minhook/src/buffer.c minhook/src/hook.c \
                minhook/src/trampoline.c minhook/src/hde/hde64.c
 
-.PHONY: all windows linux minhook gta6-explorer clean
+.PHONY: all windows linux minhook gta6-explorer sixng clean
 
-all: minhook gta6-explorer $(BIN) $(RPF_BIN) $(EX_ASI)
+all: minhook gta6-explorer sixng $(BIN) $(RPF_BIN) $(EX_ASI)
 
 windows:
 	$(MAKE) TARGET_OS=windows all
@@ -46,6 +46,9 @@ minhook:
 
 gta6-explorer:
 	@if [ ! -d "gta6-explorer/gta6x" ]; then git submodule update --init --recursive gta6-explorer; fi
+
+sixng:
+	@if [ ! -d "SixNG/crates" ]; then git submodule update --init --recursive SixNG; fi
 
 $(GEN_DIR):
 	mkdir -p $(GEN_DIR)

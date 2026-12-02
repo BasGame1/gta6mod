@@ -473,9 +473,13 @@ static int cmd_tex_pull(const char *game_dir, const char *idx_path, const char *
 static int run_gta6x(const char *args) {
     char cmd[4096];
 #ifdef _WIN32
-    snprintf(cmd, sizeof(cmd), "set PYTHONPATH=gta6-explorer&& python -m gta6x %s", args);
+    snprintf(cmd, sizeof(cmd),
+             "set PYTHONPATH=gta6-explorer&& set GTA6X_SIXNG=SixNG\\target\\release\\sixng.exe&& python -m gta6x %s",
+             args);
 #else
-    snprintf(cmd, sizeof(cmd), "PYTHONPATH=gta6-explorer python3 -m gta6x %s", args);
+    snprintf(cmd, sizeof(cmd),
+             "PYTHONPATH=gta6-explorer GTA6X_SIXNG=${GTA6X_SIXNG:-SixNG/target/release/sixng} python3 -m gta6x %s",
+             args);
 #endif
     return system(cmd);
 }
@@ -508,6 +512,25 @@ static int cmd_tex_export(const char *game_dir, const char *pattern, const char 
     return run_gta6x(args);
 }
 
+static int cmd_models_index(const char *game_dir, const char *archive) {
+    char args[3584];
+    snprintf(args, sizeof(args), "--root \"%s\" models index --archive \"%s\"", game_dir, archive);
+    return run_gta6x(args);
+}
+
+static int cmd_models_list(const char *game_dir, const char *pattern) {
+    char args[3584];
+    snprintf(args, sizeof(args), "--root \"%s\" models list --name \"%s\" --max 50", game_dir, pattern);
+    return run_gta6x(args);
+}
+
+static int cmd_models_extract(const char *game_dir, const char *pattern, const char *out_dir) {
+    char args[3584];
+    snprintf(args, sizeof(args), "--root \"%s\" models extract --name \"%s\" --textures --out \"%s\"",
+             game_dir, pattern, out_dir);
+    return run_gta6x(args);
+}
+
 static void print_usage(const char *argv0) {
     fprintf(stderr,
             "Usage:\n"
@@ -520,8 +543,11 @@ static void print_usage(const char *argv0) {
             "  %s tex-pull <game_dir> <index.idx> <name|0xhash> <out.bin>\n"
             "  %s rpf9-names <game_dir> <out_names.json>\n"
             "  %s rpf9-unpack <game_dir> <archive.rpf> <out_dir> [names.json]\n"
-            "  %s tex-export <game_dir> <regex> <out_dir> [--png]\n",
-            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
+            "  %s tex-export <game_dir> <regex> <out_dir> [--png]\n"
+            "  %s models-index <game_dir> <archive>\n"
+            "  %s models-list <game_dir> <regex>\n"
+            "  %s models-extract <game_dir> <regex> <out_dir>\n",
+            argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
 }
 
 int main(int argc, char **argv) {
@@ -559,6 +585,18 @@ int main(int argc, char **argv) {
         if (argc < 5) { print_usage(argv[0]); return 1; }
         int png = (argc >= 6 && strcmp(argv[5], "--png") == 0) ? 1 : 0;
         return cmd_tex_export(argv[2], argv[3], argv[4], png);
+    }
+    if (strcmp(cmd, "models-index") == 0) {
+        if (argc < 4) { print_usage(argv[0]); return 1; }
+        return cmd_models_index(argv[2], argv[3]);
+    }
+    if (strcmp(cmd, "models-list") == 0) {
+        if (argc < 4) { print_usage(argv[0]); return 1; }
+        return cmd_models_list(argv[2], argv[3]);
+    }
+    if (strcmp(cmd, "models-extract") == 0) {
+        if (argc < 5) { print_usage(argv[0]); return 1; }
+        return cmd_models_extract(argv[2], argv[3], argv[4]);
     }
     const char *path = argv[2];
     FILE *f = fopen(path, "rb");
