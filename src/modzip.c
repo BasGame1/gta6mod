@@ -348,7 +348,21 @@ static bool json_perm_flag(const char *json, const char *perm_name, const char *
     return false;
 }
 
-static void register_dir_files_recursive(const char *dir) {
+static bool is_texture_ext(const char *filename) {
+    const char *dot = strrchr(filename, '.');
+    if (!dot) return false;
+    return _stricmp(dot, ".ttpf") == 0 || _stricmp(dot, ".dds") == 0 ||
+           _stricmp(dot, ".ytd") == 0  || _stricmp(dot, ".png") == 0 ||
+           _stricmp(dot, ".tga") == 0  || _stricmp(dot, ".jpg") == 0;
+}
+
+static bool has_mod_prefix(const char *filename, const char *mod_id) {
+    if (!mod_id || !mod_id[0]) return false;
+    size_t n = strlen(mod_id);
+    return _strnicmp(filename, mod_id, n) == 0 && filename[n] == '_';
+}
+
+static void register_dir_files_recursive(const char *dir, const char *mod_id) {
     char pat[MAX_PATH * 2];
     snprintf(pat, sizeof(pat), "%s\\*", dir);
     WIN32_FIND_DATAA fd;
@@ -359,11 +373,25 @@ static void register_dir_files_recursive(const char *dir) {
         char full[MAX_PATH * 2];
         snprintf(full, sizeof(full), "%s\\%s", dir, fd.cFileName);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            register_dir_files_recursive(full);
-        } else {
-            if (!texmap_resolve_gtavi_asset(full, fd.cFileName)) {
+            register_dir_files_recursive(full, mod_id);
+        } else if (is_texture_ext(fd.cFileName)) {
+            if (_strnicmp(fd.cFileName, "gtavi_", 6) == 0) {
+                if (!texmap_resolve_gtavi_asset(full, fd.cFileName)) {
+                    char msg[MAX_PATH + 96];
+                    snprintf(msg, sizeof(msg), "[TexMap] Unknown stock texture '%s' (skipped to prevent collision)", fd.cFileName);
+                    log_line_utf8(msg);
+                }
+            } else if (has_mod_prefix(fd.cFileName, mod_id)) {
                 hook_register_asset(full);
+            } else {
+                char msg[MAX_PATH * 2 + 128];
+                snprintf(msg, sizeof(msg),
+                         "[TexMap] Rejected texture '%s' (mod '%s'): must start with gtavi_ (stock) or %s_ (custom)",
+                         fd.cFileName, mod_id ? mod_id : "", mod_id ? mod_id : "<modid>");
+                log_line_utf8(msg);
             }
+        } else {
+            hook_register_asset(full);
         }
     } while (FindNextFileA(hFind, &fd));
     FindClose(hFind);
@@ -914,13 +942,13 @@ static void process_zip_package(const char *zip_path, const char *zip_filename) 
     char sub[MAX_PATH * 6];
     snprintf(sub, sizeof(sub), "%s\\assets", active_root);
     if (GetFileAttributesA(sub) != INVALID_FILE_ATTRIBUTES) {
-        if (p_assets) register_dir_files_recursive(sub);
+        if (p_assets) register_dir_files_recursive(sub, id);
         else log_line_utf8("[Security] Blocked ziproot/assets (load_assets permission denied).");
     }
 
     snprintf(sub, sizeof(sub), "%s\\3d", active_root);
     if (GetFileAttributesA(sub) != INVALID_FILE_ATTRIBUTES) {
-        if (p_assets) register_dir_files_recursive(sub);
+        if (p_assets) register_dir_files_recursive(sub, id);
         else log_line_utf8("[Security] Blocked ziproot/3d (load_assets permission denied).");
     }
 
